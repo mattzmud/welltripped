@@ -2044,7 +2044,8 @@ function timelineHtml(trip, stops, sch, editable) {
         else if (showDepart) socLine = socChip(en.depart, ev);
       }
       const label = isDayStart && day.index > 0 ? `Leave ${esc(s.name)}` : esc(s.name);
-      const badge = s.type === 'overnight' && !isDayStart ? `<span class="badge" style="background:var(--blue-soft);color:var(--blue)">${Math.max(1, Math.round(num(s.nights) || 1))} night${(num(s.nights) || 1) > 1 ? 's' : ''}${s.hotelCharging ? ' · charging' : ''}</span>` : '';
+      const mine = isCharge && s.auto === false ? ' <span class="badge" style="background:var(--purple-soft);color:var(--purple)">Added by you</span>' : '';
+      const badge = mine + (s.type === 'overnight' && !isDayStart ? `<span class="badge" style="background:var(--blue-soft);color:var(--blue)">${Math.max(1, Math.round(num(s.nights) || 1))} night${(num(s.nights) || 1) > 1 ? 's' : ''}${s.hotelCharging ? ' · charging' : ''}</span>` : '');
       const click = isCharge ? `openCharger('${s.id}')` : isRefuel ? `openRefuel('${s.id}')` : `openStop('${s.id}')`;
       const sub = isCharge
         ? `<div class="tl-addr">${esc(chargerMeta(s.charger && s.charger.primary))}</div>${s.charger && s.charger.secondary ? `<div class="tl-addr">Secondary: ${esc(s.charger.secondary.name)}</div>` : ''}`
@@ -2317,10 +2318,13 @@ function stopSheet() {
   ${fixed ? '' : `
   <div class="field">
     <div class="seg">
-      <label><input type="radio" name="st-type" value="planned" ${sh.stopType !== 'overnight' ? 'checked' : ''} onchange="stSetType('planned')"><span>${ICONS.pin('currentColor', 16)} Stop</span></label>
+      <label><input type="radio" name="st-type" value="planned" ${sh.stopType === 'planned' ? 'checked' : ''} onchange="stSetType('planned')"><span>${ICONS.pin('currentColor', 16)} Stop</span></label>
       <label><input type="radio" name="st-type" value="overnight" ${sh.stopType === 'overnight' ? 'checked' : ''} onchange="stSetType('overnight')"><span>${ICONS.hotel('currentColor', 16)} Overnight</span></label>
+      ${isEv && !s ? `<label><input type="radio" name="st-type" value="charge" ${sh.stopType === 'charge' ? 'checked' : ''} onchange="stSetType('charge')"><span>${ICONS.bolt('currentColor', 16)} Charger</span></label>` : ''}
     </div>
   </div>`}
+  ${isEv && !s ? addChargerHtml() : ''}
+  <div id="st-place-wrap" style="${sh.stopType === 'charge' ? 'display:none' : ''}">
   <div id="pick-holder">${sh.pickRows.map(([k, l]) => pickedRowHtml(k, l)).join('')}</div>
   <div class="field" style="margin-top:14px"><label for="st-name">Name</label><input id="st-name" type="text" maxlength="60" value="${esc(sh.name || (sh.picks.place ? sh.picks.place.name : ''))}" oninput="this.dataset.touched=1"></div>
   <div id="st-planned" style="${sh.stopType === 'planned' ? '' : 'display:none'}">
@@ -2334,13 +2338,14 @@ function stopSheet() {
     <p class="muted small">The next day's leave time is set from the day header in the timeline.</p>
   </div>
   <div class="field"><label for="st-notes">Notes <span class="hint">optional</span></label><input id="st-notes" type="text" maxlength="140" value="${esc(sh.notes)}" placeholder="e.g. Reservation at 7"></div>
+  </div>
   ${canUp || canDown ? `<div class="btn-row" style="margin-bottom:6px">
     <button type="button" class="btn ghost sm" ${canUp ? '' : 'disabled'} onclick="moveStop('${s.id}',-1)">↑ Move earlier</button>
     <button type="button" class="btn ghost sm" ${canDown ? '' : 'disabled'} onclick="moveStop('${s.id}',1)">↓ Move later</button>
   </div>` : ''}
   <div class="sheet-foot">
     ${s && !fixed ? `<button type="button" class="btn danger-ghost" onclick="deleteStop('${s.id}')">Remove</button>` : ''}
-    <button type="button" class="btn primary" onclick="saveStop(this)">${s ? 'Save' : 'Add stop'}</button>
+    <button type="button" id="st-save" class="btn primary" onclick="saveStop(this)">${s ? 'Save' : (sh.stopType === 'charge' ? 'Add charger' : 'Add stop')}</button>
   </div>`;
 }
 
@@ -2348,8 +2353,13 @@ window.stSetType = function (t) {
   const sh = S.sheet; if (!sh) return;
   sh.stopType = t;
   const a = document.getElementById('st-planned'), b = document.getElementById('st-overnight');
+  const c = document.getElementById('st-charge'), w = document.getElementById('st-place-wrap');
   if (a) a.style.display = t === 'planned' ? '' : 'none';
   if (b) b.style.display = t === 'overnight' ? '' : 'none';
+  if (c) c.style.display = t === 'charge' ? '' : 'none';
+  if (w) w.style.display = t === 'charge' ? 'none' : '';
+  const btn = document.getElementById('st-save');
+  if (btn) btn.textContent = t === 'charge' ? 'Add charger' : 'Add stop';
 };
 window.stAllow = function (m) {
   const sh = S.sheet; if (!sh) return;
@@ -2367,6 +2377,7 @@ window.saveStop = async function (btn) {
   const sh = S.sheet;
   const trip = curTrip();
   if (!trip) return;
+  if (!sh.id && sh.stopType === 'charge') return saveManualCharger(btn);
   const p = sh.picks.place;
   if (!p || !Number.isFinite(p.lat)) { toast('Choose a place for this stop.'); return; }
   const name = (document.getElementById('st-name').value || '').trim() || p.name;
@@ -2864,7 +2875,8 @@ async function planEnergy() {
   if (!mpp) { toast(ev ? 'Add the battery size and efficiency in your Garage first.' : 'Add the tank size and MPG in your Garage first.'); return; }
   const { buffer, target } = energyPrefs(trip);
   const all = sortedStops();
-  const fixed = all.filter(s => !ENERGY_TYPES.includes(s.type));
+  const isAuto = s => ENERGY_TYPES.includes(s.type) && s.auto !== false;
+  const fixed = all.filter(s => !isAuto(s));   // includes chargers you added yourself
   if (fixed.length < 2) return;
 
   S.planning = { text: 'Working out the route…' }; S.planWarnings = []; render();
@@ -2885,6 +2897,11 @@ async function planEnergy() {
         soc = 100;
         chargePoints.push({ globalMi, legIdx: k, mi: 0 });
       }
+      if (k > 0 && ev && A.type === 'charge') {
+        soc = Math.max(soc, num(A.targetPct) ?? target);
+        chargePoints.push({ globalMi, legIdx: k, mi: 0 });
+      }
+      if (k > 0 && !ev && A.type === 'refuel') soc = 100;
       const leg = legs[k];
       const path = legPath(leg);
       let pos = 0;
@@ -2918,7 +2935,7 @@ async function planEnergy() {
           let distToNext = path.length - along;
           for (let m = k + 1; m < fixed.length - 1; m++) {
             const S2 = fixed[m];
-            if (S2.type === 'overnight' && S2.hotelCharging) break;
+            if ((S2.type === 'overnight' && S2.hotelCharging) || S2.type === 'charge') break;
             distToNext += legs[m].distanceMi || 0;
           }
           const needed = buffer + distToNext / mpp + 3;
@@ -2974,7 +2991,7 @@ async function planEnergy() {
     const startZone = fixed[0].tz || LOCAL_TZ;
     const zones = newStops.length ? await lookupZones(newStops) : [];
     const batch = writeBatch(db);
-    all.filter(s => ENERGY_TYPES.includes(s.type)).forEach(s => batch.delete(doc(db, 'trips', trip.id, 'stops', s.id)));
+    all.filter(isAuto).forEach(s => batch.delete(doc(db, 'trips', trip.id, 'stops', s.id)));
     newStops.forEach((s, i) => {
       const { _globalMi, _legIdx, _mi, ...data } = s;
       batch.set(doc(collection(db, 'trips', trip.id, 'stops')), { ...data, tz: zones[i] || startZone, createdAt: serverTimestamp() });
@@ -2993,11 +3010,11 @@ async function planEnergy() {
 
 window.runPlanEnergy = function () {
   const trip = curTrip();
-  const picked = S.stops.some(s => s.type === 'charge' && s.charger && s.charger.userPicked);
+  const picked = S.stops.some(s => s.type === 'charge' && s.auto !== false && s.charger && s.charger.userPicked);
   if (picked) {
     askConfirm({
       title: 'Re-plan charging?',
-      message: 'This replaces your charging stops, including chargers you picked yourself.',
+      message: 'This replaces the planned charging stops, including ones where you changed the charger. Chargers you added yourself are kept.',
       confirmLabel: 'Re-plan', action: async () => { closeSheet(); planEnergy(); }
     });
     return;
@@ -3043,6 +3060,122 @@ function socChip(pct, ev) {
 function chargerMeta(st) {
   if (!st) return '';
   return [networkLabel(st.network), st.maxKw ? `${fmt(st.maxKw)} kW` : '', st.dcPorts ? `${st.dcPorts} stall${st.dcPorts > 1 ? 's' : ''}` : '', st.offRouteMi > 0.3 ? `${fmt(st.offRouteMi, 1)} mi off route` : ''].filter(Boolean).join(' · ');
+}
+
+// ----- Add a charger yourself -----
+function addChargerHtml() {
+  const sh = S.sheet;
+  const stops = sortedStops();
+  const i = stops.findIndex(x => x.id === sh.afterId);
+  const prev = stops[i], next = stops[i + 1];
+  const near = [prev, next].filter(Boolean).map(x => ({ key: 'stop:' + x.id, label: x.name, lat: x.lat, lng: x.lng }));
+  S.places.forEach(p => { if (!near.some(n => Math.abs(n.lat - p.lat) < 1e-4 && Math.abs(n.lng - p.lng) < 1e-4)) near.push({ key: 'place:' + p.id, label: p.name, lat: p.lat, lng: p.lng }); });
+  sh.chNearList = near;
+  const trip = curTrip();
+  const def = next && next.type === 'overnight' ? 90 : energyPrefs(trip).target;
+  if (sh.chTarget === undefined) sh.chTarget = def;
+  return `
+  <div id="st-charge" style="${sh.stopType === 'charge' ? '' : 'display:none'}">
+    <label>Find fast chargers near</label>
+    <div class="chips" style="margin-bottom:10px">${near.map((n, k) => `<button type="button" class="chip ${sh.chNearKey === n.key ? 'on' : ''}" onclick="chNear(${k})">${esc(n.label)}</button>`).join('')}</div>
+    <form class="two-col" style="grid-template-columns:1fr auto;margin-bottom:10px" onsubmit="chNearSearch(event)">
+      <input id="ch-q" type="search" placeholder="Or near an address or place" autocomplete="off">
+      <button class="btn ghost" type="submit">Search</button>
+    </form>
+    <div id="ch-results">${chResultsHtml()}</div>
+    <div class="field" style="margin-top:12px"><label for="ch-add-target">Charge to</label><div class="unit-wrap"><input id="ch-add-target" type="number" inputmode="decimal" min="10" max="100" step="5" value="${esc(sh.chTarget)}" oninput="S_chTarget(this.value)"><span class="unit">%</span></div>
+      <p class="muted small" style="margin:6px 0 0">Charging past 80% is slower. The time is added to the schedule.</p></div>
+  </div>`;
+}
+
+function chResultsHtml() {
+  const sh = S.sheet;
+  if (!sh) return '';
+  if (sh.chSearching) return '<div class="spinner inline"></div>';
+  if (sh.chError) return `<p class="error" style="margin:0">${esc(sh.chError)}</p>`;
+  if (!sh.chResults) return '<p class="muted small" style="margin:0">Pick a place above to see chargers nearby.</p>';
+  if (!sh.chResults.length) return '<p class="muted small" style="margin:0">No fast chargers found within 25 miles of there.</p>';
+  return `<p class="muted small" style="margin:0 0 8px">Near ${esc(sh.chNearLabel || 'there')}. Tap one to use it.</p>` + sh.chResults.map((o, i) => `
+    <button type="button" class="ch-opt ${sh.chPick === i ? 'primary' : ''}" style="width:100%;text-align:left;font:inherit;color:inherit;background:${sh.chPick === i ? 'var(--green-soft)' : '#fff'}" onclick="chPickResult(${i})">
+      <div class="body"><div class="rn">${esc(o.name)} ${sh.chPick === i ? '<span class="badge ok">Selected</span>' : ''}</div>
+      <div class="ra">${esc([networkLabel(o.network), o.maxKw ? fmt(o.maxKw) + ' kW' : '', o.dcPorts ? o.dcPorts + ' stall' + (o.dcPorts > 1 ? 's' : '') : '', o.offRouteMi !== null && o.offRouteMi !== undefined ? fmt(o.offRouteMi, 1) + ' mi away' : ''].filter(Boolean).join(' · '))}</div>
+      <div class="ra">${esc(o.address)}</div></div>
+    </button>`).join('');
+}
+
+function chRefresh() { const el = document.getElementById('ch-results'); if (el) el.innerHTML = chResultsHtml(); }
+window.S_chTarget = function (v) { if (S.sheet) S.sheet.chTarget = num(v); };
+
+async function chSearchAt(lat, lng, label, key) {
+  const sh = S.sheet; if (!sh) return;
+  const trip = curTrip();
+  sh.chNearKey = key || null; sh.chNearLabel = label; sh.chSearching = true; sh.chError = ''; sh.chResults = null; sh.chPick = null;
+  document.querySelectorAll('#st-charge .chips .chip').forEach((c, k) => c.classList.toggle('on', sh.chNearList[k] && sh.chNearList[k].key === key));
+  chRefresh();
+  try {
+    let j = await callWorker({ action: 'chargersAround', lat, lng, radiusMi: 10, connectors: carConnectors(trip), minKw: 50 });
+    if (!(j.stations || []).length) j = await callWorker({ action: 'chargersAround', lat, lng, radiusMi: 25, connectors: carConnectors(trip), minKw: 50 });
+    if (S.sheet !== sh) return;
+    sh.chResults = scoreChargers(trip, j.stations || []).slice(0, 8)
+      .sort((a, b) => (a.offRouteMi ?? 99) - (b.offRouteMi ?? 99));
+  } catch (err) {
+    console.error(err);
+    if (S.sheet !== sh) return;
+    sh.chError = err.message || 'Charger search failed.';
+  }
+  sh.chSearching = false;
+  chRefresh();
+}
+
+window.chNear = function (k) {
+  const sh = S.sheet; if (!sh || !sh.chNearList || !sh.chNearList[k]) return;
+  const n = sh.chNearList[k];
+  chSearchAt(n.lat, n.lng, n.label, n.key);
+};
+
+window.chNearSearch = async function (e) {
+  e.preventDefault();
+  const sh = S.sheet; if (!sh) return;
+  const q = document.getElementById('ch-q').value.trim();
+  if (q.length < 2) { toast('Type an address or place name.'); return; }
+  sh.chSearching = true; sh.chError = ''; chRefresh();
+  try {
+    const j = await callWorker({ action: 'placeSearch', query: q });
+    const first = (j.results || [])[0];
+    if (!first) { sh.chSearching = false; sh.chError = 'Couldn\'t find that place.'; chRefresh(); return; }
+    chSearchAt(first.lat, first.lng, first.name, null);
+  } catch (err) { sh.chSearching = false; sh.chError = err.message || 'Search failed.'; chRefresh(); }
+};
+
+window.chPickResult = function (i) { const sh = S.sheet; if (!sh) return; sh.chPick = i; chRefresh(); };
+
+async function saveManualCharger(btn) {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const pick = sh.chResults && sh.chPick !== null && sh.chPick !== undefined ? sh.chResults[sh.chPick] : null;
+  if (!pick) { toast('Pick a charger from the list.'); return; }
+  const target = Math.min(100, Math.max(10, num(document.getElementById('ch-add-target').value) ?? energyPrefs(trip).target));
+  const stops = sortedStops();
+  const i = stops.findIndex(x => x.id === sh.afterId);
+  const a = stops[i], b = stops[i + 1];
+  if (!a || !b) { toast('Could not place the charger.'); return; }
+  const others = sh.chResults.filter(o => o.id !== pick.id);
+  setBusy(btn, true, 'Adding…');
+  try {
+    const tz = (await lookupZones([pick]))[0];
+    await setDoc(doc(collection(db, 'trips', trip.id, 'stops')), {
+      type: 'charge', auto: false, order: ((a.order || 0) + (b.order || 0)) / 2, targetPct: target,
+      name: pick.name, address: pick.address || '', lat: pick.lat, lng: pick.lng, placeId: null, tz,
+      charger: { primary: stationLite(pick), secondary: stationLite(others[0] || null), options: [pick, ...others].slice(0, 5).map(stationLite), userPicked: true },
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+    });
+    closeSheet();
+    toast(trip.energyPlan ? 'Charger added. Tap Re-plan to update the other charging stops.' : 'Charger added');
+  } catch (err) {
+    console.error(err);
+    toast('Could not add the charger.');
+    setBusy(btn, false);
+  }
 }
 
 // ----- Charger choice sheet -----
