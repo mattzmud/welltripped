@@ -1120,7 +1120,7 @@ window.lkYear = async function (year) {
     if (document.getElementById('lk-year')?.value !== year) return;
     lkSelect('lk-make', items, 'Make');
     if (!items.length) lkMsg('No vehicles listed for that year.');
-  } catch (err) { console.error(err); lkSelect('lk-make', [], 'Make'); lkMsg('Couldn\'t load makes. Try again.'); }
+  } catch (err) { console.error(err); lkSelect('lk-make', [], 'Make'); lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : 'Couldn\'t load makes. Try again.'); }
 };
 
 window.lkMake = async function (make) {
@@ -1133,7 +1133,7 @@ window.lkMake = async function (make) {
     const items = await epaOptions('models', { year, make });
     if (document.getElementById('lk-make')?.value !== make) return;
     lkSelect('lk-model', items, 'Model');
-  } catch (err) { console.error(err); lkSelect('lk-model', [], 'Model'); lkMsg('Couldn\'t load models. Try again.'); }
+  } catch (err) { console.error(err); lkSelect('lk-model', [], 'Model'); lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : 'Couldn\'t load models. Try again.'); }
 };
 
 window.lkModel = async function (model) {
@@ -1151,7 +1151,7 @@ window.lkModel = async function (model) {
       document.getElementById('lk-trim').value = items[0].value;
       lkTrim(items[0].value);
     }
-  } catch (err) { console.error(err); lkSelect('lk-trim', [], 'Trim / version'); lkMsg('Couldn\'t load versions. Try again.'); }
+  } catch (err) { console.error(err); lkSelect('lk-trim', [], 'Trim / version'); lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : 'Couldn\'t load versions. Try again.'); }
 };
 
 window.lkTrim = function (id) {
