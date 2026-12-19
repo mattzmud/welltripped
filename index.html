@@ -961,6 +961,7 @@ function sheetBody() {
   if (t === 'charger') return chargerSheet();
   if (t === 'backup') return backupSheet();
   if (t === 'refuel') return refuelSheet();
+  if (t === 'replan') return replanSheet();
   if (t === 'confirm') return confirmSheet();
   return '';
 }
@@ -2044,7 +2045,8 @@ function timelineHtml(trip, stops, sch, editable) {
         else if (showDepart) socLine = socChip(en.depart, ev);
       }
       const label = isDayStart && day.index > 0 ? `Leave ${esc(s.name)}` : esc(s.name);
-      const mine = isCharge && s.auto === false ? ' <span class="badge" style="background:var(--purple-soft);color:var(--purple)">Added by you</span>' : '';
+      const mine = isCharge && s.auto === false ? ' <span class="badge" style="background:var(--purple-soft);color:var(--purple)">Added by you</span>'
+        : isCharge && isEditedAuto(s) ? ' <span class="badge" style="background:var(--purple-soft);color:var(--purple)">Your pick</span>' : '';
       const badge = mine + (s.type === 'overnight' && !isDayStart ? `<span class="badge" style="background:var(--blue-soft);color:var(--blue)">${Math.max(1, Math.round(num(s.nights) || 1))} night${(num(s.nights) || 1) > 1 ? 's' : ''}${s.hotelCharging ? ' · charging' : ''}</span>` : '');
       const click = isCharge ? `openCharger('${s.id}')` : isRefuel ? `openRefuel('${s.id}')` : `openStop('${s.id}')`;
       const sub = isCharge
@@ -2867,7 +2869,11 @@ const stationLite = st => st ? ({
 
 // ----- The planner -----
 // Rebuilds charge (EV) or refuel (gas) stops between the trip's own stops.
-async function planEnergy() {
+// A planned charger you changed (primary, secondary or charge-to %)
+const isEditedAuto = s => s.type === 'charge' && s.auto !== false && !!(s.edited || (s.charger && s.charger.userPicked));
+
+async function planEnergy(opts = {}) {
+  const keepEdited = opts.keepEdited !== false;
   const trip = curTrip();
   if (!trip || !canEditTrip(trip)) return;
   const mpp = milesPerPct(trip);
@@ -2875,8 +2881,9 @@ async function planEnergy() {
   if (!mpp) { toast(ev ? 'Add the battery size and efficiency in your Garage first.' : 'Add the tank size and MPG in your Garage first.'); return; }
   const { buffer, target } = energyPrefs(trip);
   const all = sortedStops();
-  const isAuto = s => ENERGY_TYPES.includes(s.type) && s.auto !== false;
-  const fixed = all.filter(s => !isAuto(s));   // includes chargers you added yourself
+  // Replaced on re-plan: planned charge/fuel stops, except planned chargers you changed (when keeping them)
+  const isAuto = s => ENERGY_TYPES.includes(s.type) && s.auto !== false && !(keepEdited && isEditedAuto(s));
+  const fixed = all.filter(s => !isAuto(s));   // includes chargers you added or changed
   if (fixed.length < 2) return;
 
   S.planning = { text: 'Working out the route…' }; S.planWarnings = []; render();
@@ -3009,18 +3016,26 @@ async function planEnergy() {
 }
 
 window.runPlanEnergy = function () {
-  const trip = curTrip();
-  const picked = S.stops.some(s => s.type === 'charge' && s.auto !== false && s.charger && s.charger.userPicked);
-  if (picked) {
-    askConfirm({
-      title: 'Re-plan charging?',
-      message: 'This replaces the planned charging stops, including ones where you changed the charger. Chargers you added yourself are kept.',
-      confirmLabel: 'Re-plan', action: async () => { closeSheet(); planEnergy(); }
-    });
-    return;
-  }
+  const edited = S.stops.filter(isEditedAuto);
+  if (edited.length) { openSheet({ type: 'replan', count: edited.length }); return; }
   planEnergy();
 };
+
+window.replanKeep = function () { closeSheet(); planEnergy({ keepEdited: true }); };
+window.replanFresh = function () { closeSheet(); planEnergy({ keepEdited: false }); };
+
+function replanSheet() {
+  const n = S.sheet.count;
+  const mine = S.stops.filter(s => s.type === 'charge' && s.auto === false).length;
+  return `
+  ${sheetHead('Re-plan charging')}
+  <p>You've changed ${n === 1 ? 'one planned charger' : n + ' planned chargers'}. What should happen to ${n === 1 ? 'it' : 'them'}?</p>
+  <div class="btn-col">
+    <button type="button" class="btn primary block" onclick="replanKeep()">Keep my changes and plan around them</button>
+    <button type="button" class="btn ghost block" onclick="replanFresh()">Start fresh with new chargers</button>
+  </div>
+  ${mine ? `<p class="muted small" style="margin-top:12px">Chargers you added yourself are kept either way.</p>` : ''}`;
+}
 
 // ----- Timeline pieces -----
 function energyCardHtml(trip, stops, energy, editable) {
@@ -3211,7 +3226,7 @@ function chargerSheet() {
   <p class="small" style="margin-top:0">Arrive with about <b>${Math.round(energy.arrive ?? 0)}%</b>, charge to <b>${Math.round(num(s.targetPct) ?? 80)}%</b> (about ${fmtDur(energy.minutes || 0)}).</p>
   ${editable ? `<div class="field"><label for="ch-target">Charge to</label><div class="unit-wrap"><input id="ch-target" type="number" inputmode="decimal" min="10" max="100" step="5" value="${esc(num(s.targetPct) ?? 80)}"><span class="unit">%</span></div></div>` : ''}
   <div class="section-label" style="margin-top:6px">Chargers</div>
-  <p class="muted small">Pick a primary and a secondary in case the first is busy or broken. The trip is routed through the primary.</p>
+  <p class="muted small">Pick a primary and a secondary in case the first is busy or broken. The trip is routed through the primary. Changes here are kept when you re-plan.</p>
   ${rows || '<p class="muted small">No other chargers were found nearby.</p>'}
   <div class="btn-row" style="margin-top:6px"><a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.lat + ',' + s.lng)}">Open in Google Maps</a></div>
   ${editable ? `<div class="sheet-foot">
@@ -3227,7 +3242,7 @@ window.pickCharger = async function (stopId, idx, role) {
   const o = s.charger.options[idx];
   if (!o) return;
   const c = { ...s.charger, userPicked: true };
-  const upd = { updatedAt: serverTimestamp() };
+  const upd = { edited: true, updatedAt: serverTimestamp() };
   if (role === 'primary') {
     if (c.secondary && c.secondary.id === o.id) c.secondary = c.primary;
     c.primary = o;
@@ -3244,9 +3259,12 @@ window.saveChargeTarget = async function (stopId, btn) {
   const trip = curTrip();
   const v = num(document.getElementById('ch-target').value);
   if (v === null) { closeSheet(); return; }
+  const s = S.stops.find(x => x.id === stopId);
+  const newT = Math.min(100, Math.max(10, v));
+  if (s && num(s.targetPct) === newT) { closeSheet(); return; }
   setBusy(btn, true, 'Saving…');
   try {
-    await updateDoc(doc(db, 'trips', trip.id, 'stops', stopId), { targetPct: Math.min(100, Math.max(10, v)), updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'trips', trip.id, 'stops', stopId), { targetPct: newT, edited: true, updatedAt: serverTimestamp() });
     closeSheet();
   } catch (err) { console.error(err); toast('Could not save.'); setBusy(btn, false); }
 };
