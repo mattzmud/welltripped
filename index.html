@@ -269,6 +269,14 @@
     .map-slot { height: calc(100vh - 110px); }
   }
 
+  .invite-banner { background: var(--purple-soft); border-radius: var(--r-input); padding: 10px 12px; font-size: 14px; margin-bottom: 14px; }
+  .invite-banner:empty { display: none; }
+  .invite-hero { width: 72px; height: 72px; border-radius: 20px; background: var(--purple-soft); display: grid; place-items: center; margin: 4px auto 14px; }
+  .badge.role-owner { background: var(--green-soft); color: var(--green-dark); }
+  .badge.role-copilot { background: var(--purple-soft); color: var(--purple); }
+  .badge.role-passenger { background: var(--blue-soft); color: var(--blue); }
+  .role-select { width: auto; padding: 6px 8px; font-size: 14px; }
+
   /* Rows */
   .row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
   .row:first-child { border-top: 0; }
@@ -330,7 +338,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, serverTimestamp, query, where, writeBatch, deleteField
+  doc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, serverTimestamp, query, where, writeBatch, deleteField, arrayUnion, arrayRemove
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 // ===================== CONFIG — paste your values =====================
@@ -379,6 +387,11 @@ const S = {
   routeError: '',
   planning: null,
   planWarnings: [],
+  myInvites: [],
+  dismissedInvites: new Set(),
+  tripInvites: [],
+  inviteParam: params.get('invite'),
+  inviteInfo: null,
   _lastEnergy: null,
   sheet: null
 };
@@ -498,6 +511,7 @@ const ICONS = {
   pin: (c = 'currentColor', s = 24) => svg('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', c, s),
   route: (c = 'currentColor', s = 24) => svg('<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H17a3.5 3.5 0 0 0 0-7H7a3.5 3.5 0 0 1 0-7h8.5"/>', c, s),
   search: (c = 'currentColor', s = 24) => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', c, s),
+  people: (c = 'currentColor', s = 24) => svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 3-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c3 .2 5.5 1.9 5.5 5"/>', c, s),
   clock: (c = 'currentColor', s = 24) => svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', c, s),
   user: (c = 'currentColor', s = 24) => svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', c, s),
   grip: (c = 'currentColor', s = 20) => svg('<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>', c, s, 2.5),
@@ -551,8 +565,11 @@ function startListeners() {
     S.trips = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     S.tripsLoaded = true;
     if (S.view === 'trip' && S.tripId && !tripById(S.tripId)) { S.view = 'trips'; S.tripId = null; }
+    S.myInvites = S.myInvites.filter(i => !tripById(i.tripId));
     render();
   }, err => { console.error('trips listener', err); toast('Could not load your trips.'); }));
+
+  startInviteListener();
 }
 
 onAuthStateChanged(auth, async user => {
@@ -562,13 +579,14 @@ onAuthStateChanged(auth, async user => {
   if (!user) {
     S.profile = null; S.vehicles = []; S.vehiclesLoaded = false; S.places = []; S.placesLoaded = false;
     S.trips = []; S.tripsLoaded = false; S.tripId = null; if (S.view === 'trip') S.view = 'trips';
+    S.myInvites = []; S.tripInvites = [];
     syncStopsListener();
     S.sheet = null;
     renderSheet();
     render();
     return;
   }
-  if (!S.action && params.get('signup')) {
+  if (!S.action && (params.get('signup') || params.get('invite'))) {
     try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
   }
   try { await ensureUserDocs(user); } catch (e) { console.error('ensureUserDocs', e); }
@@ -686,7 +704,9 @@ window.handleLogin = async function (e) {
 window.signInGoogle = async function (btn) {
   S.authError = '';
   const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
+  const custom = { prompt: 'select_account' };
+  if (S.inviteInfo && S.inviteInfo.email) custom.login_hint = S.inviteInfo.email;
+  provider.setCustomParameters(custom);
   setBusy(btn, true, 'Opening Google…');
   try {
     await signInWithPopup(auth, provider);
@@ -811,18 +831,19 @@ function authView() {
         <button class="${m === 'login' ? 'active' : ''}" onclick="setAuthMode('login')">Log in</button>
         <button class="${m === 'signup' ? 'active' : ''}" onclick="setAuthMode('signup')">Create account</button>
       </div>
+      <div id="invite-banner">${inviteBannerHtml()}</div>
       ${err}
       <button class="btn google block" onclick="signInGoogle(this)">${GOOGLE_G} Continue with Google</button>
       <div class="divider">or use email</div>
       ${m === 'signup' ? `
         <form onsubmit="handleSignup(event)">
           <div class="field"><label for="s-name">Your name</label><input id="s-name" name="name" type="text" autocomplete="name" required></div>
-          <div class="field"><label for="s-email">Email</label><input id="s-email" name="email" type="email" autocomplete="email" required></div>
+          <div class="field"><label for="s-email">Email</label><input id="s-email" name="email" type="email" autocomplete="email" value="${esc(S.inviteInfo ? S.inviteInfo.email : '')}" required></div>
           <div class="field"><label for="s-pass">Password</label><input id="s-pass" name="password" type="password" autocomplete="new-password" minlength="6" required></div>
           <button class="btn primary block" type="submit">Create account</button>
         </form>` : `
         <form onsubmit="handleLogin(event)">
-          <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" required></div>
+          <div class="field"><label for="l-email">Email</label><input id="l-email" name="email" type="email" autocomplete="email" value="${esc(S.inviteInfo ? S.inviteInfo.email : '')}" required></div>
           <div class="field"><label for="l-pass">Password</label><input id="l-pass" name="password" type="password" autocomplete="current-password" required></div>
           <button class="btn primary block" type="submit">Log in</button>
         </form>
@@ -947,6 +968,7 @@ window.openSheet = function (sheet) {
 const openSheet = window.openSheet;
 
 window.closeSheet = function () {
+  if (S.sheet && S.sheet.type === 'crew') stopTripInvites();
   S.sheet = null;
   pendingConfirm = null;
   renderSheet();
@@ -988,6 +1010,8 @@ function sheetBody() {
   if (t === 'startTrip') return startTripSheet();
   if (t === 'actuals') return actualsSheet();
   if (t === 'nav') return navSheet();
+  if (t === 'invite') return inviteSheet();
+  if (t === 'crew') return crewSheet();
   if (t === 'confirm') return confirmSheet();
   return '';
 }
@@ -2005,7 +2029,7 @@ function tripsView() {
   </div>`;
   if (!S.trips.length) {
     const hasVehicle = S.vehicles.length > 0;
-    return head + `
+    return head + inviteBannerCard() + `
     <div class="card empty">
       <div class="big-icon">${ICONS.route('#3D8F41', 36)}</div>
       <h2>Plan your first road trip</h2>
@@ -2014,19 +2038,22 @@ function tripsView() {
     </div>`;
   }
   const sorted = [...S.trips].sort((a, b) => String(a.startDate || '').localeCompare(String(b.startDate || '')));
+  const bannerTop = inviteBannerCard();
   const cards = sorted.map(t => {
     const legs = t.route && Array.isArray(t.route.legs) ? t.route.legs : [];
     const mi = legs.reduce((s, l) => s + (l.distanceMi || 0), 0);
     const v = t.vehicleSnapshot || {};
-    const meta = [t.startDate ? fmtDayDate(t.startDate) : '', v.nickname || [v.make, v.model].filter(Boolean).join(' '), mi ? `${fmt(mi)} mi` : ''].filter(Boolean).join(' · ');
+    const role = myTripRole(t);
+    const ownerName = t.ownerUid !== S.user.uid ? ((t.members || {})[t.ownerUid] || {}).name : '';
+    const meta = [t.startDate ? fmtDayDate(t.startDate) : '', ownerName ? `with ${ownerName}` : (v.nickname || [v.make, v.model].filter(Boolean).join(' ')), mi ? `${fmt(mi)} mi` : ''].filter(Boolean).join(' · ');
     return `
     <button class="card item-card" onclick="openTrip('${t.id}')">
       <span class="item-icon">${ICONS.route('#3D8F41', 24)}</span>
-      <span class="body"><div class="name">${esc(t.name || 'Trip')}</div><div class="meta">${esc(meta)}</div></span>
+      <span class="body"><div class="name">${esc(t.name || 'Trip')} ${role && role !== 'owner' ? roleBadge(role) : ''}${t.status === 'live' ? ' <span class="badge ok">Live</span>' : ''}</div><div class="meta">${esc(meta)}</div></span>
       <span class="chev">›</span>
     </button>`;
   }).join('');
-  return head + `<div class="grid">${cards}</div>`;
+  return head + bannerTop + `<div class="grid">${cards}</div>`;
 }
 
 function tripView() {
@@ -2050,8 +2077,12 @@ function tripView() {
   <button class="back" onclick="go('trips')">‹ Trips</button>
   <div class="page-head">
     <div class="grow"><h1>${esc(trip.name || 'Trip')}</h1><p class="muted small" style="margin:0">${esc(summary)}</p></div>
-    ${editable ? `<button class="btn ghost sm" onclick="openTripSettings()">Edit</button>` : ''}
+    <div class="btn-row" style="flex-wrap:nowrap">
+      <button class="btn ghost sm" onclick="openCrew()" aria-label="Trip crew">${ICONS.people('currentColor', 18)} ${(trip.memberUids || []).length}</button>
+      ${editable ? `<button class="btn ghost sm" onclick="openTripSettings()">Edit</button>` : ''}
+    </div>
   </div>
+  ${myTripRole(trip) === 'passenger' ? `<div class="notice" style="margin:0 0 12px">You're a passenger on this trip, so you can follow along but not make changes.</div>` : ''}
   ${status}${conflicts}
   <div class="seg trip-tabs">
     <button type="button" data-tab="timeline" class="${S.tripTab !== 'map' ? 'active' : ''}" onclick="setTripTab('timeline')">Timeline</button>
@@ -2605,8 +2636,8 @@ function tripSettingsSheet() {
   return `
   ${sheetHead('Edit trip')}
   <div class="field"><label for="ts-name">Trip name</label><input id="ts-name" type="text" maxlength="60" value="${esc(trip.name)}"></div>
-  <div class="field"><label for="ts-vehicle">Vehicle</label><select id="ts-vehicle">${vehicleOptions(trip.vehicleId)}</select>
-    <p class="muted small" style="margin:6px 0 0">The trip keeps its own copy of the vehicle's details${live ? '. Saving refreshes it from your Garage.' : '. This vehicle is no longer in your Garage.'}</p></div>
+  ${isOwner ? `<div class="field"><label for="ts-vehicle">Vehicle</label><select id="ts-vehicle">${vehicleOptions(trip.vehicleId)}</select>
+    <p class="muted small" style="margin:6px 0 0">The trip keeps its own copy of the vehicle's details${live ? '. Saving refreshes it from your Garage.' : '. This vehicle is no longer in your Garage.'}</p></div>` : `<p class="muted small">Vehicle: <b>${esc(v.nickname || [v.year, v.make, v.model].filter(Boolean).join(' '))}</b> (only the driver can change it).</p>`}
   <div class="field"><label for="ts-pct">${v.fuelType === 'gas' ? 'Fuel when you leave' : 'Battery when you leave'}</label><div class="unit-wrap"><input id="ts-pct" type="number" inputmode="decimal" min="1" max="100" step="any" value="${esc(trip.startPct ?? 100)}"><span class="unit">%</span></div></div>
   <p class="muted small">Change the date and leave time from the Day 1 header in the timeline.</p>
   ${trip.status === 'live' || trip.status === 'done' ? `<div class="btn-col" style="margin-bottom:8px">
@@ -2622,8 +2653,8 @@ function tripSettingsSheet() {
 window.saveTripSettings = async function (btn) {
   const trip = curTrip();
   const name = document.getElementById('ts-name').value.trim() || trip.name;
-  const vid = document.getElementById('ts-vehicle').value;
-  const v = vehicleById(vid);
+  const vEl = document.getElementById('ts-vehicle');
+  const v = vEl && trip.ownerUid === S.user.uid ? vehicleById(vEl.value) : null;
   const pct = num(document.getElementById('ts-pct').value);
   const upd = { name, startPct: pct === null ? 100 : Math.min(100, Math.max(1, pct)), updatedAt: serverTimestamp() };
   if (v) { upd.vehicleId = v.id; upd.vehicleSnapshot = snapshotOf(v); }
@@ -3848,6 +3879,319 @@ setInterval(() => {
   if (S.view === 'trip' && isLive(curTrip()) && !S.sheet) render();
 }, 60000);
 
+
+// ===================== Trip crew (sharing) =====================
+const ROLE_LABEL = { owner: 'Driver', copilot: 'Co-Pilot', passenger: 'Passenger' };
+const ROLE_DESC = {
+  copilot: 'check in at stops, change the plan and keep the trip running',
+  passenger: 'see the route, stops and arrival times, and follow along live'
+};
+const roleBadge = r => `<span class="badge role-${r}">${ROLE_LABEL[r] || r}</span>`;
+
+// ----- Invite link on the sign-in screen -----
+async function loadInviteInfo() {
+  if (!S.inviteParam) return;
+  try {
+    const j = await callWorkerPublic({ action: 'inviteInfo', inviteId: S.inviteParam });
+    if (!j.invite) return;
+    S.inviteInfo = j.invite;
+    ['s-email', 'l-email', 'r-email'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && !el.value) el.value = j.invite.email;
+    });
+    const b = document.getElementById('invite-banner');
+    if (b) b.innerHTML = inviteBannerHtml();
+  } catch (e) { console.warn('invite info', e); }
+}
+
+function inviteBannerHtml() {
+  const i = S.inviteInfo;
+  if (!i) return '';
+  return `<div class="invite-banner"><b>${esc(i.invitedByName || 'Someone')}</b> invited you to <b>${esc(i.tripName)}</b> as ${i.role === 'copilot' ? 'a Co-Pilot' : 'a Passenger'}. ${S.authMode === 'signup' ? 'Create your account' : 'Log in'} with <b>${esc(i.email)}</b> to join.</div>`;
+}
+
+// ----- Receiving invites -----
+function startInviteListener() {
+  const email = myEmail();
+  if (!email) return;
+  unsubs.push(onSnapshot(query(collection(db, 'invites'), where('email', '==', email), where('status', '==', 'pending')), snap => {
+    let list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    // Already on that trip (e.g. invited twice)? Quietly decline the extra invite.
+    list.filter(i => tripById(i.tripId)).forEach(i => {
+      updateDoc(doc(db, 'invites', i.id), { status: 'declined', respondedAt: serverTimestamp() }).catch(() => {});
+    });
+    S.myInvites = list.filter(i => !tripById(i.tripId));
+    maybeShowInvite();
+    if (S.view === 'trips') render();
+  }, err => console.error('invites listener', err)));
+}
+
+function maybeShowInvite() {
+  if (!S.user || S.sheet || S.action) return;
+  const next = S.myInvites.find(i => !S.dismissedInvites.has(i.id));
+  if (next) openSheet({ type: 'invite', id: next.id });
+}
+
+window.showInvite = function (id) { openSheet({ type: 'invite', id }); };
+
+function inviteBannerCard() {
+  if (!S.myInvites.length) return '';
+  const i = S.myInvites[0];
+  return `
+  <div class="card" style="margin-bottom:14px;display:flex;align-items:center;gap:12px;background:var(--purple-soft);border-color:#E2D4FC">
+    <span style="flex:1"><b>${esc(i.invitedByName || 'Someone')}</b> invited you to <b>${esc(i.tripName)}</b>${S.myInvites.length > 1 ? ` (+${S.myInvites.length - 1} more)` : ''}</span>
+    <button class="btn secondary sm" onclick="showInvite('${i.id}')">View</button>
+  </div>`;
+}
+
+function inviteSheet() {
+  const inv = S.myInvites.find(i => i.id === S.sheet.id);
+  if (!inv) return '';
+  const verified = auth.currentUser && auth.currentUser.emailVerified;
+  const intro = `
+    <div class="sheet-handle"></div>
+    <div class="invite-hero">${ICONS.people('#7C3AED', 34)}</div>
+    <h2 class="center">Join ${esc(inv.tripName)}?</h2>
+    <p class="center muted">${esc(inv.invitedByName || 'Someone')} invited you as ${inv.role === 'copilot' ? 'a <b>Co-Pilot</b>' : 'a <b>Passenger</b>'}. You'll be able to ${ROLE_DESC[inv.role] || ROLE_DESC.passenger}.</p>`;
+  if (verified) {
+    return intro + `
+    <div class="btn-col">
+      <button class="btn primary block" onclick="acceptInvite('${inv.id}',this)">Join trip</button>
+      <button class="btn ghost block" onclick="declineInvite('${inv.id}')">Decline</button>
+      <button class="btn text block" onclick="laterInvite('${inv.id}')">Decide later</button>
+    </div>`;
+  }
+  return intro + `
+    <div class="notice">Before joining, please confirm your email address. Tap <b>Send the link</b>, open the email we send to <b>${esc(S.user.email)}</b>, then come back here.</div>
+    <div class="btn-col">
+      <button class="btn primary block" onclick="checkVerified(this)">I've confirmed. Continue</button>
+      <button class="btn ghost block" onclick="resendVerification(this)">Send the link</button>
+      <button class="btn text block" onclick="laterInvite('${inv.id}')">Decide later</button>
+    </div>`;
+}
+
+window.checkVerified = async function (btn) {
+  setBusy(btn, true, 'Checking…');
+  try {
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    if (!auth.currentUser.emailVerified) toast('Not confirmed yet. Check your inbox (and spam).');
+  } catch (err) { console.error(err); }
+  renderSheet();
+  render();
+};
+
+window.acceptInvite = async function (id, btn) {
+  const inv = S.myInvites.find(i => i.id === id);
+  if (!inv) return;
+  setBusy(btn, true, 'Joining…');
+  const uid = S.user.uid;
+  try {
+    await auth.currentUser.getIdToken(true); // make sure the token knows the email is confirmed
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'trips', inv.tripId), {
+      memberUids: arrayUnion(uid),
+      [`roles.${uid}`]: inv.role,
+      [`members.${uid}`]: { name: myName(), email: myEmail(), joinedAt: serverTimestamp(), inviteId: id },
+      updatedAt: serverTimestamp()
+    });
+    batch.update(doc(db, 'invites', id), { status: 'accepted', respondedAt: serverTimestamp(), acceptedUid: uid });
+    await batch.commit();
+    S.sheet = null; renderSheet();
+    S.myInvites = S.myInvites.filter(i => i.id !== id);
+    openTrip(inv.tripId);
+    toast('Welcome aboard ' + inv.tripName + '!');
+    setTimeout(maybeShowInvite, 400);
+  } catch (err) {
+    console.error(err);
+    setBusy(btn, false);
+    toast('Could not join. The invite may have been cancelled or the trip deleted.');
+  }
+};
+
+window.declineInvite = async function (id) {
+  try {
+    await updateDoc(doc(db, 'invites', id), { status: 'declined', respondedAt: serverTimestamp() });
+    S.sheet = null; renderSheet();
+    setTimeout(maybeShowInvite, 250);
+  } catch (err) { console.error(err); toast('Could not decline.'); }
+};
+
+window.laterInvite = function (id) {
+  S.dismissedInvites.add(id);
+  S.sheet = null; renderSheet();
+  setTimeout(maybeShowInvite, 250);
+};
+
+// ----- Crew sheet (members, roles, invites) -----
+let tripInvitesUnsub = null;
+function stopTripInvites() { if (tripInvitesUnsub) { try { tripInvitesUnsub(); } catch (e) {} tripInvitesUnsub = null; } S.tripInvites = []; }
+
+window.openCrew = function () {
+  const trip = curTrip();
+  if (!trip) return;
+  stopTripInvites();
+  if (trip.ownerUid === S.user.uid) {
+    tripInvitesUnsub = onSnapshot(
+      query(collection(db, 'invites'), where('tripId', '==', trip.id), where('invitedByUid', '==', S.user.uid), where('status', '==', 'pending')),
+      snap => {
+        S.tripInvites = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        const el = document.getElementById('crew-invites');
+        if (el) el.innerHTML = crewInvitesHtml();
+      },
+      err => console.error('trip invites', err)
+    );
+  }
+  openSheet({ type: 'crew' });
+};
+
+function crewInvitesHtml() {
+  if (!S.tripInvites.length) return '';
+  return `<div class="section-label">Invited</div>` + S.tripInvites.map(inv => `
+    <div class="row">
+      <span class="avatar" style="background:var(--bg);color:var(--muted)">${esc(initial(inv.email))}</span>
+      <div class="who"><div class="n">${esc(inv.email)}</div><div class="e">${ROLE_LABEL[inv.role]} · waiting to join</div></div>
+      <button class="btn text sm" onclick="resendInvite('${inv.id}',this)">Resend</button>
+      <button class="btn text sm" style="color:var(--danger)" onclick="revokeInvite('${inv.id}')">Cancel</button>
+    </div>`).join('');
+}
+
+function crewSheet() {
+  const trip = curTrip();
+  if (!trip) return '';
+  const isOwner = trip.ownerUid === S.user.uid;
+  const members = Object.entries(trip.members || {})
+    .filter(([uid]) => (trip.memberUids || []).includes(uid))
+    .sort((a, b) => (a[0] === trip.ownerUid ? -1 : b[0] === trip.ownerUid ? 1 : String(a[1].name || '').localeCompare(String(b[1].name || ''))));
+  const rows = members.map(([uid, m]) => {
+    const role = (trip.roles || {})[uid] || 'passenger';
+    const me = uid === S.user.uid;
+    let right = roleBadge(role);
+    if (isOwner && !me) {
+      right = `<select class="role-select" onchange="changeRole('${uid}', this.value)">
+          <option value="copilot" ${role === 'copilot' ? 'selected' : ''}>Co-Pilot</option>
+          <option value="passenger" ${role === 'passenger' ? 'selected' : ''}>Passenger</option>
+        </select>
+        <button class="btn text sm" style="color:var(--danger)" onclick="removeMember('${uid}')">Remove</button>`;
+    }
+    return `
+    <div class="row">
+      <span class="avatar">${esc(initial(m.name || m.email))}</span>
+      <div class="who"><div class="n">${esc(m.name || m.email || 'Member')}${me ? ' <span class="muted small">(you)</span>' : ''}</div><div class="e">${esc(m.email || '')}</div></div>
+      ${right}
+    </div>`;
+  }).join('');
+  return `
+  ${sheetHead('Trip crew')}
+  <p class="muted small" style="margin-top:0"><b>Co-Pilots</b> can ${ROLE_DESC.copilot}. <b>Passengers</b> can ${ROLE_DESC.passenger}.</p>
+  <div>${rows}</div>
+  ${isOwner ? `
+    <div id="crew-invites">${crewInvitesHtml()}</div>
+    <div class="section-label">Invite someone</div>
+    <form onsubmit="sendTripInvite(event)">
+      <div class="field"><input name="email" type="email" placeholder="Their email address" autocomplete="off" required></div>
+      <div class="field">
+        <div class="seg">
+          <label><input type="radio" name="role" value="copilot" checked><span>Co-Pilot</span></label>
+          <label><input type="radio" name="role" value="passenger"><span>Passenger</span></label>
+        </div>
+      </div>
+      <button class="btn primary block" type="submit">Send invite</button>
+    </form>
+    <p class="muted small" style="margin-top:10px">They'll get an email. They need to confirm their email address before joining.</p>` : `
+    <div class="btn-col" style="margin-top:14px"><button class="btn danger-ghost block" onclick="leaveTrip()">Leave this trip</button></div>`}`;
+}
+
+window.sendTripInvite = async function (e) {
+  e.preventDefault();
+  const f = e.target;
+  const trip = curTrip();
+  if (!trip || trip.ownerUid !== S.user.uid) return;
+  const email = f.email.value.trim().toLowerCase();
+  const role = f.role.value === 'passenger' ? 'passenger' : 'copilot';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('Enter a valid email address.'); return; }
+  if (email === myEmail()) { toast('That\'s you!'); return; }
+  if (Object.values(trip.members || {}).some(m => (m.email || '').toLowerCase() === email)) { toast('They\'re already on this trip.'); return; }
+  if (S.tripInvites.some(i => i.email === email)) { toast('Already invited. Use Resend.'); return; }
+  const btn = f.querySelector('button[type=submit]');
+  setBusy(btn, true, 'Sending…');
+  const ref = doc(collection(db, 'invites'));
+  try {
+    await setDoc(ref, {
+      tripId: trip.id, tripName: trip.name || 'Trip', email, role,
+      invitedByUid: S.user.uid, invitedByName: myName(), status: 'pending', createdAt: serverTimestamp()
+    });
+  } catch (err) {
+    console.error(err);
+    toast('Could not create the invite.');
+    setBusy(btn, false);
+    return;
+  }
+  f.email.value = '';
+  try {
+    await callWorker({ action: 'sendInvite', inviteId: ref.id });
+    toast('Invite sent to ' + email);
+  } catch (err) {
+    console.error(err);
+    toast('Invite saved, but the email didn\'t send. Try Resend.');
+  }
+  setBusy(btn, false);
+};
+
+window.resendInvite = async function (id, btn) {
+  setBusy(btn, true, '…');
+  try { await callWorker({ action: 'sendInvite', inviteId: id }); toast('Invite email sent again'); }
+  catch (err) { console.error(err); toast('Email failed: ' + err.message); }
+  setBusy(btn, false);
+};
+
+window.revokeInvite = async function (id) {
+  try { await updateDoc(doc(db, 'invites', id), { status: 'revoked', respondedAt: serverTimestamp() }); toast('Invite cancelled'); }
+  catch (err) { console.error(err); toast('Could not cancel the invite.'); }
+};
+
+window.changeRole = async function (uid, role) {
+  const trip = curTrip();
+  if (!trip || !['copilot', 'passenger'].includes(role)) return;
+  try { await updateDoc(doc(db, 'trips', trip.id), { [`roles.${uid}`]: role, updatedAt: serverTimestamp() }); toast('Role updated'); }
+  catch (err) { console.error(err); toast('Could not change the role.'); renderSheet(); }
+};
+
+window.removeMember = function (uid) {
+  const trip = curTrip();
+  const m = (trip.members || {})[uid] || {};
+  askConfirm({
+    title: 'Remove from trip?',
+    message: `<b>${esc(m.name || m.email || 'This person')}</b> won't be able to see this trip anymore.`,
+    confirmLabel: 'Remove', danger: true, back: { type: 'crew' },
+    action: async () => {
+      await updateDoc(doc(db, 'trips', trip.id), {
+        memberUids: arrayRemove(uid), [`roles.${uid}`]: deleteField(), [`members.${uid}`]: deleteField(), updatedAt: serverTimestamp()
+      });
+      toast('Removed from the trip');
+    }
+  });
+};
+
+window.leaveTrip = function () {
+  const trip = curTrip();
+  const uid = S.user.uid;
+  askConfirm({
+    title: 'Leave this trip?',
+    message: `You won't see <b>${esc(trip.name)}</b> anymore unless you're invited again.`,
+    confirmLabel: 'Leave trip', danger: true, back: { type: 'crew' },
+    action: async () => {
+      await updateDoc(doc(db, 'trips', trip.id), {
+        memberUids: arrayRemove(uid), [`roles.${uid}`]: deleteField(), [`members.${uid}`]: deleteField(), updatedAt: serverTimestamp()
+      });
+      S.view = 'trips'; S.tripId = null;
+      render();
+      toast('You left the trip');
+    }
+  });
+};
+
+loadInviteInfo();
 
 // Offline support: the service worker keeps a copy of the app on the device
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
