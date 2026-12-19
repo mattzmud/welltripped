@@ -147,6 +147,20 @@
   .drag-handle { touch-action: none; cursor: grab; padding: 6px; margin: -6px; color: var(--muted); display: grid; place-items: center; }
   .drag-handle:active { cursor: grabbing; }
 
+  /* Spec lookup */
+  .lookup { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+  .lookup summary { cursor: pointer; font-family: 'Nunito'; font-weight: 800; font-size: 15px; list-style: none; display: flex; align-items: center; gap: 8px; }
+  .lookup summary::-webkit-details-marker { display: none; }
+  .lookup summary::after { content: '▾'; margin-left: auto; color: var(--muted); }
+  .lookup[open] summary::after { content: '▴'; }
+  .lookup .lk-body { margin-top: 12px; }
+  .lookup select { margin-bottom: 10px; }
+  .lookup select:disabled { background: #F3F1EC; color: var(--muted); }
+  input.looked { background: var(--purple-soft); border-color: #D8C6FB; }
+  .looked-tag { display: inline-block; font-family: 'Nunito'; font-weight: 800; font-size: 11px; color: var(--purple); background: var(--purple-soft); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: 1px; }
+  .lk-msg { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .lk-msg:empty { display: none; }
+
   /* Vehicle form fuel switching */
   .vform[data-fuel="ev"] .gas-only { display: none; }
   .vform[data-fuel="gas"] .ev-only { display: none; }
@@ -379,6 +393,7 @@ const ICONS = {
   fuel: (c = 'currentColor', s = 24) => svg('<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12"/><path d="M4 10h10"/><path d="M14 8h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/>', c, s),
   pin: (c = 'currentColor', s = 24) => svg('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', c, s),
   route: (c = 'currentColor', s = 24) => svg('<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H17a3.5 3.5 0 0 0 0-7H7a3.5 3.5 0 0 1 0-7h8.5"/>', c, s),
+  search: (c = 'currentColor', s = 24) => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', c, s),
   user: (c = 'currentColor', s = 24) => svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', c, s),
   grip: (c = 'currentColor', s = 20) => svg('<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>', c, s, 2.5),
   home: (c = 'currentColor', s = 22) => svg('<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>', c, s),
@@ -849,7 +864,12 @@ function renderSheet() {
   if (!S.sheet || !S.user) { root.innerHTML = ''; return; }
   root.innerHTML = `<div class="backdrop" onclick="closeSheet()"></div><div class="sheet" role="dialog" aria-modal="true">${sheetBody()}</div>`;
   const vf = document.getElementById('vform');
-  if (vf) { vf.addEventListener('input', updateRangeHints); updateRangeHints(); }
+  if (vf) {
+    vf.addEventListener('input', updateRangeHints);
+    vf.addEventListener('input', clearLookedMark);
+    vf.addEventListener('change', clearLookedMark);
+    updateRangeHints();
+  }
   const f = root.querySelector('[autofocus]');
   if (f && window.matchMedia('(min-width: 768px)').matches) f.focus();
 }
@@ -940,7 +960,7 @@ window.openVehicle = function (id) {
   const v = id ? vehicleById(id) : null;
   if (id && !v) return;
   const prio = (v && Array.isArray(v.chargerPriority) && v.chargerPriority.length === 4) ? [...v.chargerPriority] : [...DEFAULT_PRIORITY];
-  openSheet({ type: 'vehicle', id: id || null, fuel: v ? v.fuelType : 'ev', priority: prio });
+  openSheet({ type: 'vehicle', id: id || null, fuel: v ? v.fuelType : 'ev', priority: prio, lk: { epaId: null } });
 };
 
 function numField(name, label, value, unit, opts = {}) {
@@ -977,6 +997,8 @@ function vehicleSheet() {
         <label><input type="radio" name="fuelType" value="gas" ${sh.fuel === 'gas' ? 'checked' : ''} onchange="setFuel('gas')"><span>${ICONS.fuel('currentColor', 16)} Gas</span></label>
       </div>
     </div>
+
+    ${lookupHtml(!v)}
 
     <div class="field"><label for="vf-nickname">Nickname <span class="hint">optional</span></label><input id="vf-nickname" name="nickname" type="text" maxlength="40" value="${esc(v?.nickname)}" placeholder="e.g. The Mach-E"></div>
     <div class="two-col">
@@ -1043,6 +1065,180 @@ function vehicleSheet() {
     </div>
   </form>`;
 }
+
+// ----- Spec lookup (EPA menus + Claude via the Worker) -----
+const epaCache = {};
+
+function lookupHtml(open) {
+  const thisYear = new Date().getFullYear();
+  const years = [];
+  for (let y = thisYear + 1; y >= 1984; y--) years.push(y);
+  return `
+    <details class="lookup" id="lookup" ${open ? 'open' : ''}>
+      <summary>${ICONS.search('currentColor', 18)} Look up specs${open ? '' : ' again'}</summary>
+      <div class="lk-body">
+        <p class="muted small" style="margin-top:0">Pick your exact trim. Efficiency or MPG comes from the EPA; battery and charging details are suggested by Claude. Check everything before saving.</p>
+        <div class="two-col">
+          <select id="lk-year" onchange="lkYear(this.value)"><option value="">Year</option>${years.map(y => `<option value="${y}">${y}</option>`).join('')}</select>
+          <select id="lk-make" onchange="lkMake(this.value)" disabled><option value="">Make</option></select>
+        </div>
+        <select id="lk-model" onchange="lkModel(this.value)" disabled><option value="">Model</option></select>
+        <select id="lk-trim" onchange="lkTrim(this.value)" disabled><option value="">Trim / version</option></select>
+        <button type="button" id="lk-go" class="btn secondary block" onclick="lkGo(this)" disabled>Look up specs</button>
+        <p class="lk-msg" id="lk-msg"></p>
+      </div>
+    </details>`;
+}
+
+function lkSelect(id, items, placeholder, loading) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (loading) { el.innerHTML = `<option value="">Loading…</option>`; el.disabled = true; return; }
+  el.innerHTML = `<option value="">${esc(placeholder)}</option>` + (items || []).map(i => `<option value="${esc(i.value)}">${esc(i.text)}</option>`).join('');
+  el.disabled = !(items && items.length);
+}
+
+function lkMsg(text) { const m = document.getElementById('lk-msg'); if (m) m.textContent = text || ''; }
+
+async function epaOptions(level, args) {
+  const key = level + '|' + JSON.stringify(args);
+  if (epaCache[key]) return epaCache[key];
+  const j = await callWorker({ action: 'epaOptions', level, ...args });
+  epaCache[key] = j.items || [];
+  return epaCache[key];
+}
+
+function lkGoEnabled(on) { const b = document.getElementById('lk-go'); if (b) b.disabled = !on; }
+
+window.lkYear = async function (year) {
+  lkSelect('lk-model', [], 'Model'); lkSelect('lk-trim', [], 'Trim / version'); lkGoEnabled(false); lkMsg('');
+  if (S.sheet && S.sheet.lk) S.sheet.lk.epaId = null;
+  if (!year) { lkSelect('lk-make', [], 'Make'); return; }
+  lkSelect('lk-make', null, '', true);
+  try {
+    const items = await epaOptions('makes', { year });
+    if (document.getElementById('lk-year')?.value !== year) return;
+    lkSelect('lk-make', items, 'Make');
+    if (!items.length) lkMsg('No vehicles listed for that year.');
+  } catch (err) { console.error(err); lkSelect('lk-make', [], 'Make'); lkMsg('Couldn\'t load makes. Try again.'); }
+};
+
+window.lkMake = async function (make) {
+  lkSelect('lk-trim', [], 'Trim / version'); lkGoEnabled(false); lkMsg('');
+  if (S.sheet && S.sheet.lk) S.sheet.lk.epaId = null;
+  const year = document.getElementById('lk-year').value;
+  if (!make) { lkSelect('lk-model', [], 'Model'); return; }
+  lkSelect('lk-model', null, '', true);
+  try {
+    const items = await epaOptions('models', { year, make });
+    if (document.getElementById('lk-make')?.value !== make) return;
+    lkSelect('lk-model', items, 'Model');
+  } catch (err) { console.error(err); lkSelect('lk-model', [], 'Model'); lkMsg('Couldn\'t load models. Try again.'); }
+};
+
+window.lkModel = async function (model) {
+  lkGoEnabled(false); lkMsg('');
+  if (S.sheet && S.sheet.lk) S.sheet.lk.epaId = null;
+  const year = document.getElementById('lk-year').value;
+  const make = document.getElementById('lk-make').value;
+  if (!model) { lkSelect('lk-trim', [], 'Trim / version'); return; }
+  lkSelect('lk-trim', null, '', true);
+  try {
+    const items = await epaOptions('trims', { year, make, model });
+    if (document.getElementById('lk-model')?.value !== model) return;
+    lkSelect('lk-trim', items, 'Trim / version');
+    if (items.length === 1) {
+      document.getElementById('lk-trim').value = items[0].value;
+      lkTrim(items[0].value);
+    }
+  } catch (err) { console.error(err); lkSelect('lk-trim', [], 'Trim / version'); lkMsg('Couldn\'t load versions. Try again.'); }
+};
+
+window.lkTrim = function (id) {
+  if (S.sheet && S.sheet.lk) S.sheet.lk.epaId = id || null;
+  lkGoEnabled(!!id);
+};
+
+function markLooked(name) {
+  const f = document.getElementById('vform');
+  const inp = f && f.elements[name];
+  if (!inp || !inp.id) return;
+  inp.classList.add('looked');
+  const lab = f.querySelector(`label[for="${inp.id}"]`);
+  if (lab && !lab.querySelector('.looked-tag')) lab.insertAdjacentHTML('beforeend', '<span class="looked-tag">Check</span>');
+}
+
+function clearLookedMark(e) {
+  const t = e.target;
+  if (!t || !t.classList || !t.classList.contains('looked')) return;
+  t.classList.remove('looked');
+  const lab = t.id ? document.querySelector(`label[for="${t.id}"]`) : null;
+  const tag = lab && lab.querySelector('.looked-tag');
+  if (tag) tag.remove();
+}
+
+function setField(name, value, looked) {
+  const f = document.getElementById('vform');
+  if (!f || value === null || value === undefined || value === '') return false;
+  const el = f.elements[name];
+  if (!el) return false;
+  el.value = value;
+  if (looked) markLooked(name);
+  return true;
+}
+
+window.lkGo = async function (btn) {
+  const sh = S.sheet;
+  const epaId = sh && sh.lk && sh.lk.epaId;
+  if (!epaId) return;
+  setBusy(btn, true, 'Looking up…');
+  lkMsg('');
+  try {
+    const j = await callWorker({ action: 'specLookup', epaId });
+    if (S.sheet !== sh) return;
+    const sp = j.specs || {};
+    const f = document.getElementById('vform');
+
+    // Switch Electric/Gas to match the vehicle
+    if (sp.fuelType && sp.fuelType !== sh.fuel) {
+      setFuel(sp.fuelType);
+      const r = f.querySelector(`input[name="fuelType"][value="${sp.fuelType}"]`);
+      if (r) r.checked = true;
+    }
+    setField('make', sp.make, false);
+    setField('model', sp.model, false);
+    setField('year', sp.year, false);
+
+    const missing = [];
+    if (sp.fuelType === 'ev') {
+      if (!setField('batteryKwh', sp.batteryKwh, true)) missing.push('usable battery');
+      if (!setField('miPerKwh', sp.miPerKwh, true)) missing.push('efficiency');
+      if (!setField('maxKw', sp.maxKw, true)) missing.push('max DC speed');
+      if (!setField('fastChargeMin', sp.fastChargeMin, true)) missing.push('10→80% time');
+      if (sp.connector) {
+        const c = f.querySelector(`input[name="connector"][value="${sp.connector}"]`);
+        if (c) c.checked = true;
+      }
+    } else {
+      if (!setField('mpg', sp.mpg, true)) missing.push('MPG');
+      if (!setField('tankGal', sp.tankGal, true)) missing.push('tank size');
+    }
+    updateRangeHints();
+
+    const msgs = [];
+    if (j.epa && j.epa.phev) msgs.push('This is a plug-in hybrid, so it\'s set up as a gas vehicle.');
+    if (sp.fuelType === 'ev' && sp.miPerKwhSource === 'epa_label') msgs.push('Efficiency is the EPA label figure, which includes charging losses, so your car\'s screen will usually show a bit higher.');
+    if (!sp.aiOk) msgs.push('Battery and charging details couldn\'t be looked up right now.');
+    if (sp.note) msgs.push(sp.note);
+    if (missing.length) msgs.push('Not found: ' + missing.join(', ') + '. Fill these in yourself.');
+    lkMsg(msgs.join(' '));
+    toast('Specs filled in. Check them before saving.');
+  } catch (err) {
+    console.error(err);
+    lkMsg(err.message || 'Lookup failed. Try again.');
+  }
+  setBusy(btn, false);
+};
 
 // Keep the range line live as numbers are typed (without re-rendering the form)
 function updateRangeHints() {
@@ -1151,6 +1347,7 @@ window.saveVehicle = async function (e) {
   try {
     const ref = sh.id ? doc(db, 'users', S.user.uid, 'vehicles', sh.id) : doc(collection(db, 'users', S.user.uid, 'vehicles'));
     if (!sh.id) data.createdAt = serverTimestamp();
+    if (sh.lk && sh.lk.epaId) data.specSource = { epaId: parseInt(sh.lk.epaId, 10) || null, lookedUpAt: serverTimestamp() };
     await setDoc(ref, data, { merge: true });
     closeSheet();
     toast(sh.id ? 'Vehicle saved' : 'Vehicle added');
