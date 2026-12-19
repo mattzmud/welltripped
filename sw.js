@@ -1,6 +1,6 @@
 // WellTripped service worker: lets the app open with no signal.
 // Bump VERSION whenever you upload a new index.html, so phones pick up the new version.
-const VERSION = 'welltripped-v1';
+const VERSION = 'welltripped-v2';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
