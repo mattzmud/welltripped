@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WellTripped</title>
 <meta name="theme-color" content="#F8F6F0">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="WellTripped">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
@@ -216,6 +223,22 @@
   .tl-leg-info { flex: 1; color: var(--muted); font-size: 13px; }
   .add-stop { background: none; border: 1px dashed var(--border); border-radius: 999px; padding: 4px 10px; color: var(--muted); font-family: 'Nunito'; font-weight: 800; font-size: 12px; }
   .add-stop:hover { border-color: var(--green); color: var(--green-dark); }
+  .live-card { margin-bottom: 14px; padding: 16px; border: 2px solid var(--green); background: linear-gradient(0deg, #fff, #fff), var(--green-soft); }
+  .live-card.ready { border: 1px dashed var(--green); background: var(--green-soft); }
+  .live-card.done { border-color: var(--purple); }
+  .live-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .live-row .grow { flex: 1; min-width: 200px; }
+  .live-kicker { font-family: 'Nunito'; font-weight: 800; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--green-dark); }
+  .live-title { font-family: 'Nunito'; font-weight: 900; font-size: 20px; margin: 2px 0 4px; }
+  .live-eff { margin-top: 10px; font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .live-alert { margin-top: 12px; background: var(--danger-soft); border-radius: 12px; padding: 12px; }
+  .live-alert b { color: var(--danger); }
+  .late { display: inline-block; font-family: 'Nunito'; font-weight: 800; font-size: 11px; border-radius: 999px; padding: 1px 7px; vertical-align: 1px; }
+  .late.bad { background: var(--danger-soft); color: var(--danger); }
+  .late.good, .late.ok { background: var(--green-soft); color: var(--green-dark); }
+  .act { color: var(--green-dark); }
+  .fix-btn { align-self: center; }
+  .fix-btn:hover { color: var(--purple); }
   .energy-card { margin-bottom: 14px; padding: 14px 16px; }
   .energy-head { display: flex; align-items: center; gap: 8px; font-family: 'Nunito'; font-size: 15px; margin-bottom: 8px; }
   .tl-soc { margin-top: 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
@@ -307,7 +330,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, serverTimestamp, query, where, writeBatch
+  doc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, serverTimestamp, query, where, writeBatch, deleteField
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 // ===================== CONFIG — paste your values =====================
@@ -962,6 +985,9 @@ function sheetBody() {
   if (t === 'backup') return backupSheet();
   if (t === 'refuel') return refuelSheet();
   if (t === 'replan') return replanSheet();
+  if (t === 'startTrip') return startTripSheet();
+  if (t === 'actuals') return actualsSheet();
+  if (t === 'nav') return navSheet();
   if (t === 'confirm') return confirmSheet();
   return '';
 }
@@ -1786,7 +1812,9 @@ function computeSchedule(trip, stops) {
   const legs = (trip.route && trip.route.sig === routeSig(stops) && Array.isArray(trip.route.legs) && trip.route.legs.length === stops.length - 1) ? trip.route.legs : null;
   out.legs = legs;
   if (legs) legs.forEach(l => { out.totalMi += l.distanceMi || 0; out.totalDriveMin += l.driveMin || 0; });
-  const energy = legs ? simulateEnergy(trip, stops, legs) : null;
+  const live = legs ? liveEfficiency(trip, stops, legs) : null;
+  out.live = live;
+  const energy = legs ? simulateEnergy(trip, stops, legs, live && live.mpp) : null;
   out.energy = energy;
   const allowMin = s => {
     if (!s) return 0;
@@ -1843,6 +1871,48 @@ function computeSchedule(trip, stops) {
     }
     day.arriveMs = t;
   });
+
+  // Live: real check-in/out times replace planned ones; everything after is projected from the latest one
+  if (legs && stops.some(s => num(s.actualIn) || num(s.actualOut))) {
+    out.planned = JSON.parse(JSON.stringify(out.times));
+    const dayEnd = new Set(out.days.slice(0, -1).map(d => d.endIdx));
+    const liveNow = trip.status === 'live';
+    const now = Date.now();
+    let t = null, pendingSeen = false;
+    stops.forEach((s, i) => {
+      const rec = out.times[s.id] = out.times[s.id] || {};
+      if (i > 0) {
+        if (num(s.actualIn)) { rec.arrive = num(s.actualIn); rec.arriveActual = true; t = rec.arrive; }
+        else if (t !== null) {
+          t += (legs[i - 1].driveMin || 0) * 60000;
+          // Still driving to this stop and past the ETA: you can't arrive earlier than now
+          if (liveNow && !pendingSeen && t < now) t = now;
+          rec.arrive = t;
+        }
+        if (!num(s.actualIn)) pendingSeen = true;
+      }
+      if (i < stops.length - 1) {
+        if (num(s.actualOut)) { rec.depart = num(s.actualOut); rec.departActual = true; t = rec.depart; }
+        else if (t !== null) {
+          if (dayEnd.has(i)) {
+            const p = out.planned[s.id] && out.planned[s.id].depart;
+            t = Math.max(Number.isFinite(p) ? p : t, t);
+          } else {
+            t += allowMin(s) * 60000;
+            // At this stop now and staying past the plan: leave time moves with the clock
+            if (liveNow && num(s.actualIn)) t = Math.max(t, now);
+          }
+          rec.depart = t;
+        }
+      }
+    });
+    out.days.forEach(d => {
+      const a = out.times[stops[d.startIdx].id], b = out.times[stops[d.endIdx].id];
+      if (a && Number.isFinite(a.depart)) d.departMs = a.depart;
+      if (b && Number.isFinite(b.arrive)) d.arriveMs = b.arrive;
+    });
+  }
+  if (trip.status === 'live' || trip.status === 'done') return out;
 
   // Conflicts: leaving an overnight stop before you get there
   for (let k = 1; k < out.days.length; k++) {
@@ -1988,7 +2058,7 @@ function tripView() {
     <button type="button" data-tab="map" class="${S.tripTab === 'map' ? 'active' : ''}" onclick="setTripTab('map')">Map</button>
   </div>
   <div class="trip-layout" id="trip-layout" data-tab="${S.tripTab === 'map' ? 'map' : 'timeline'}">
-    <div class="tl-col">${sch.legs ? energyCardHtml(trip, stops, sch.energy, editable) : ''}${timelineHtml(trip, stops, sch, editable)}</div>
+    <div class="tl-col">${liveCardHtml(trip, stops, sch, editable)}${sch.legs ? energyCardHtml(trip, stops, sch.energy, editable) : ''}${timelineHtml(trip, stops, sch, editable)}</div>
     <div class="map-col"><div id="map-slot" class="map-slot"></div></div>
   </div>`;
 }
@@ -2013,7 +2083,11 @@ function timelineHtml(trip, stops, sch, editable) {
     <div class="day-head">
       <div class="grow"><div class="day-title">Day ${day.index + 1} <span class="muted">· ${esc(fmtDayDate(day.date))}</span></div>
       <div class="muted small">${dayStats}</div></div>
-      <button type="button" class="anchor-chip" ${editable ? `onclick="openAnchor(${day.index})"` : 'disabled'}>${ICONS.clock('currentColor', 15)} ${anchorText}</button>
+      ${(() => {
+        const ds = stops[day.startIdx];
+        if (num(ds.actualOut)) return `<button type="button" class="anchor-chip" ${editable ? `onclick="openActuals('${ds.id}','edit')"` : 'disabled'}>${ICONS.clock('currentColor', 15)} Left at ${fmtTime(num(ds.actualOut), stopTz(ds))}</button>`;
+        return `<button type="button" class="anchor-chip" ${editable ? `onclick="openAnchor(${day.index})"` : 'disabled'}>${ICONS.clock('currentColor', 15)} ${anchorText}</button>`;
+      })()}
     </div>
     <div class="tl">`;
     for (let i = day.startIdx; i <= day.endIdx; i++) {
@@ -2025,13 +2099,18 @@ function timelineHtml(trip, stops, sch, editable) {
       const en = sch.energy ? sch.energy.byId[s.id] || {} : {};
       const ev = sch.energy ? sch.energy.ev : isEvTrip(trip);
       const isCharge = s.type === 'charge', isRefuel = s.type === 'refuel';
-      const stayMin = s.type === 'planned' ? (num(s.allowanceMin) || 0) : (en.minutes || 0);
+      let stayMin = s.type === 'planned' ? (num(s.allowanceMin) || 0) : (en.minutes || 0);
+      if (tm.arriveActual && tm.departActual) stayMin = (tm.depart - tm.arrive) / 60000;
+      const A = tm.arriveActual ? '<span class="act">Arrived</span>' : 'Arrive';
+      const L = tm.departActual ? '<span class="act">Left</span>' : 'Leave';
+      const tripLive = trip.status === 'live';
+      const late = tripLive && !tm.arriveActual && !isDayStart ? ' ' + lateChip(tm.arrive, (trip.baseline || {})[s.id]) : '';
       let timeLine = '';
       if (legs) {
-        if (isDayStart) timeLine = `Leave ${fmtTime(tm.depart, tz, day.date)}`;
-        else if (isDayEnd) timeLine = s.type === 'overnight' ? `Check in ${fmtTime(tm.arrive, tz, day.date)}` : `Arrive ${fmtTime(tm.arrive, tz, day.date)}`;
-        else if (isCharge) timeLine = `Arrive ${fmtTime(tm.arrive, tz, day.date)} · charge ${fmtDur(stayMin)} · Leave ${fmtTime(tm.depart, tz, day.date)}`;
-        else timeLine = `Arrive ${fmtTime(tm.arrive, tz, day.date)} · ${fmtDur(stayMin) || 'no time set'} · Leave ${fmtTime(tm.depart, tz, day.date)}`;
+        if (isDayStart) timeLine = `${L} ${fmtTime(tm.depart, tz, day.date)}`;
+        else if (isDayEnd) timeLine = (s.type === 'overnight' ? (tm.arriveActual ? '<span class="act">Checked in</span>' : 'Check in') : A) + ` ${fmtTime(tm.arrive, tz, day.date)}` + late;
+        else if (isCharge) timeLine = `${A} ${fmtTime(tm.arrive, tz, day.date)} · charge ${fmtDur(stayMin)} · ${L} ${fmtTime(tm.depart, tz, day.date)}` + late;
+        else timeLine = `${A} ${fmtTime(tm.arrive, tz, day.date)} · ${fmtDur(stayMin) || 'no time set'} · ${L} ${fmtTime(tm.depart, tz, day.date)}` + late;
         const atMs = tm.arrive || tm.depart;
         if (atMs && tzAbbr(tz, atMs) !== tzAbbr(LOCAL_TZ, atMs)) timeLine += ` <span class="tz">${esc(tzAbbr(tz, atMs))}</span>`;
       }
@@ -2075,6 +2154,7 @@ function timelineHtml(trip, stops, sch, editable) {
           ${s.notes && !(isDayStart && day.index > 0) ? `<div class="tl-addr">${esc(s.notes)}</div>` : ''}
         </button>
         ${isRefuel ? `<a class="btn ghost sm" style="align-self:center" target="_blank" rel="noopener" href="https://www.google.com/maps/search/gas+station/@${s.lat},${s.lng},12z">Find gas</a>` : ''}
+        ${editable && (trip.status === 'live' || trip.status === 'done') ? `<button type="button" class="icon-btn fix-btn" title="Fix times" aria-label="Fix times" onclick="openActuals('${s.id}','edit')">${ICONS.clock('currentColor', 18)}</button>` : ''}
       </div>`;
       if (i < day.endIdx) {
         const l = legs ? legs[i] : null;
@@ -2529,6 +2609,10 @@ function tripSettingsSheet() {
     <p class="muted small" style="margin:6px 0 0">The trip keeps its own copy of the vehicle's details${live ? '. Saving refreshes it from your Garage.' : '. This vehicle is no longer in your Garage.'}</p></div>
   <div class="field"><label for="ts-pct">${v.fuelType === 'gas' ? 'Fuel when you leave' : 'Battery when you leave'}</label><div class="unit-wrap"><input id="ts-pct" type="number" inputmode="decimal" min="1" max="100" step="any" value="${esc(trip.startPct ?? 100)}"><span class="unit">%</span></div></div>
   <p class="muted small">Change the date and leave time from the Day 1 header in the timeline.</p>
+  ${trip.status === 'live' || trip.status === 'done' ? `<div class="btn-col" style="margin-bottom:8px">
+    ${trip.status === 'live' ? '<button type="button" class="btn ghost block" onclick="closeSheet(); finishTrip()">Finish trip now</button>' : ''}
+    <button type="button" class="btn danger-ghost block" onclick="resetTripLive()">End trip and clear check-ins</button>
+  </div>` : ''}
   <div class="sheet-foot">
     ${isOwner ? `<button type="button" class="btn danger-ghost" onclick="deleteTrip()">Delete trip</button>` : ''}
     <button type="button" class="btn primary" onclick="saveTripSettings(this)">Save</button>
@@ -2728,8 +2812,27 @@ function chargeMinutes(trip, fromPct, toPct, stationKw) {
 }
 
 // Battery/tank level at every stop, plus how long each charge stop takes
-function simulateEnergy(trip, stops, legs) {
-  const mpp = milesPerPct(trip);
+// Real efficiency from the battery/fuel % you entered: miles driven ÷ % used, over legs with both ends recorded
+function liveEfficiency(trip, stops, legs) {
+  if (!trip || !legs) return null;
+  const v = trip.vehicleSnapshot || {};
+  let miles = 0, pct = 0;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const out = num(stops[i].socOut), inn = num(stops[i + 1].socIn);
+    if (out !== null && inn !== null && out > inn && legs[i]) { miles += legs[i].distanceMi || 0; pct += out - inn; }
+  }
+  if (miles < 25 || pct <= 0) return null;
+  const mpp = miles / pct;
+  if (v.fuelType === 'ev') {
+    const kwh = num(v.ev && v.ev.batteryKwh);
+    return kwh ? { mpp, value: mpp * 100 / kwh, unit: 'mi/kWh', miles } : null;
+  }
+  const tank = num(v.gas && v.gas.tankGal);
+  return tank ? { mpp, value: mpp * 100 / tank, unit: 'MPG', miles } : null;
+}
+
+function simulateEnergy(trip, stops, legs, mppOverride) {
+  const mpp = mppOverride || milesPerPct(trip);
   if (!mpp || !legs) return null;
   const ev = isEvTrip(trip);
   const { buffer, target } = energyPrefs(trip);
@@ -2737,8 +2840,19 @@ function simulateEnergy(trip, stops, legs) {
   let soc = Math.min(100, Math.max(0, num(trip.startPct) ?? 100));
   stops.forEach((s, i) => {
     const rec = {};
-    if (i > 0) { soc -= (legs[i - 1].distanceMi || 0) / mpp; rec.arrive = soc; }
-    if (s.type === 'charge' && ev) {
+    if (i === 0 && num(s.socOut) !== null) soc = num(s.socOut);
+    if (i > 0) {
+      soc -= (legs[i - 1].distanceMi || 0) / mpp;
+      if (num(s.socIn) !== null) { soc = num(s.socIn); rec.arriveActual = true; }
+      rec.arrive = soc;
+    }
+    if (i > 0 && num(s.socOut) !== null) {
+      // Checked out with a real %: that's what you left with
+      const left = num(s.socOut);
+      if (s.type === 'charge' && ev) rec.minutes = chargeMinutes(trip, soc, left, num(s.charger && s.charger.primary && s.charger.primary.maxKw));
+      if (s.type === 'refuel' && !ev) rec.minutes = 10;
+      soc = left; rec.departActual = true;
+    } else if (s.type === 'charge' && ev) {
       const want = Math.max(soc, num(s.targetPct) ?? target);
       rec.minutes = chargeMinutes(trip, soc, want, num(s.charger && s.charger.primary && s.charger.primary.maxKw));
       soc = want;
@@ -2750,7 +2864,7 @@ function simulateEnergy(trip, stops, legs) {
     }
     if (i < stops.length - 1) rec.depart = soc;
     out.byId[s.id] = rec;
-    if (i > 0 && rec.arrive < buffer - 0.5) {
+    if (i > 0 && !rec.arriveActual && rec.arrive < buffer - 0.5) {
       out.warnings.push({ stopId: s.id, pct: rec.arrive, serious: rec.arrive < 3, text: rec.arrive < 0
         ? `You'd run out of ${ev ? 'charge' : 'fuel'} before reaching ${s.name}.`
         : `You'd reach ${s.name} with only ${Math.round(rec.arrive)}% ${ev ? 'battery' : 'fuel'} (your buffer is ${buffer}%).` });
@@ -2882,15 +2996,22 @@ async function planEnergy(opts = {}) {
   const { buffer, target } = energyPrefs(trip);
   const all = sortedStops();
   // Replaced on re-plan: planned charge/fuel stops, except planned chargers you changed (when keeping them)
-  const isAuto = s => ENERGY_TYPES.includes(s.type) && s.auto !== false && !(keepEdited && isEditedAuto(s));
+  const reached = s => !!(num(s.actualIn) || num(s.actualOut));
+  const isAuto = s => ENERGY_TYPES.includes(s.type) && s.auto !== false && !(keepEdited && isEditedAuto(s)) && !reached(s);
   const fixed = all.filter(s => !isAuto(s));   // includes chargers you added or changed
   if (fixed.length < 2) return;
+
+  // Mid-trip: plan with the efficiency you're really getting
+  const liveNow = trip.status === 'live';
+  const liveEff = liveNow ? computeSchedule(trip, all).live : null;
+  const planMpp = (liveEff && liveEff.mpp) || mpp;
 
   S.planning = { text: 'Working out the route…' }; S.planWarnings = []; render();
   const warnings = [];
   try {
     const rj = await callWorker({ action: 'route', points: fixed.map(s => ({ lat: s.lat, lng: s.lng })) });
     const legs = rj.legs;
+    const mppUse = planMpp;
     const newStops = [];
     let soc = Math.min(100, Math.max(1, num(trip.startPct) ?? 100));
     // Charge points along the whole trip (for halfway backups): global mile, leg, local mile
@@ -2909,15 +3030,23 @@ async function planEnergy(opts = {}) {
         chargePoints.push({ globalMi, legIdx: k, mi: 0 });
       }
       if (k > 0 && !ev && A.type === 'refuel') soc = 100;
+      // Real % where you've recorded one
+      if (num(A.socOut) !== null) soc = num(A.socOut);
       const leg = legs[k];
       const path = legPath(leg);
+      // Already driven this leg: just carry the real % forward
+      if (num(B.actualIn)) {
+        soc = num(B.socIn) !== null ? num(B.socIn) : soc - path.length / mppUse;
+        globalMi += path.length;
+        continue;
+      }
       let pos = 0;
       for (let guard = 0; guard < 12; guard++) {
         const rest = path.length - pos;
         // Enough to reach B with the buffer left?
-        if (soc - rest / mpp >= buffer) { soc -= rest / mpp; break; }
-        const reach = (soc - buffer) * mpp;
-        if (reach < 8) { warnings.push(`Not enough ${ev ? 'charge' : 'fuel'} to leave ${A.name} safely. Raise the starting %.`); soc -= rest / mpp; break; }
+        if (soc - rest / mppUse >= buffer) { soc -= rest / mppUse; break; }
+        const reach = (soc - buffer) * mppUse;
+        if (reach < 8) { warnings.push(`Not enough ${ev ? 'charge' : 'fuel'} to leave ${A.name} safely. Raise the starting %.`); soc -= rest / mppUse; break; }
         const winEnd = Math.min(path.length - 1, pos + reach * 0.96);
         let place = null, options = [];
         if (ev) {
@@ -2926,7 +3055,7 @@ async function planEnergy(opts = {}) {
           if (!found.length) found = await findChargers(trip, path, Math.max(pos + 5, winEnd - 90), winEnd, 6);
           if (!found.length) {
             warnings.push(`No fast chargers found within reach after ${A.name} (around mile ${fmt(globalMi + winEnd)}). Try adding a stop or lowering your buffer.`);
-            soc -= rest / mpp; break;
+            soc -= rest / mppUse; break;
           }
           options = scoreChargers(trip, found).slice(0, 5);
           place = options[0];
@@ -2935,7 +3064,7 @@ async function planEnergy(opts = {}) {
           place = { lat: pt[0], lng: pt[1], alongMi: winEnd, name: 'Fill up' };
         }
         const along = Math.min(path.length - 1, Math.max(pos + 1, place.alongMi));
-        const arrive = soc - (along - pos) / mpp;
+        const arrive = soc - (along - pos) / mppUse;
         let want = target;
         if (ev) {
           // Charge only as much as needed to reach the next charging opportunity (hotel or destination), up to the target
@@ -2945,7 +3074,7 @@ async function planEnergy(opts = {}) {
             if ((S2.type === 'overnight' && S2.hotelCharging) || S2.type === 'charge') break;
             distToNext += legs[m].distanceMi || 0;
           }
-          const needed = buffer + distToNext / mpp + 3;
+          const needed = buffer + distToNext / mppUse + 3;
           want = needed <= target ? Math.max(Math.ceil(needed / 5) * 5, Math.ceil(arrive) + 10) : target;
           want = Math.min(100, want);
         }
@@ -3003,7 +3132,7 @@ async function planEnergy(opts = {}) {
       const { _globalMi, _legIdx, _mi, ...data } = s;
       batch.set(doc(collection(db, 'trips', trip.id, 'stops')), { ...data, tz: zones[i] || startZone, createdAt: serverTimestamp() });
     });
-    batch.update(doc(db, 'trips', trip.id), { energyPlan: { plannedAt: serverTimestamp(), count: newStops.length, warnings, ev }, updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'trips', trip.id), { energyPlan: { plannedAt: serverTimestamp(), count: newStops.length, warnings, ev, liveRate: liveEff ? Math.round(liveEff.value * 100) / 100 : null }, updatedAt: serverTimestamp() });
     await batch.commit();
     toast(newStops.length ? `${newStops.length} ${ev ? 'charging' : 'fuel'} stop${newStops.length > 1 ? 's' : ''} planned` : `No ${ev ? 'charging' : 'fuel'} stops needed`);
   } catch (err) {
@@ -3050,8 +3179,11 @@ function energyCardHtml(trip, stops, energy, editable) {
   } else if (S.planning) {
     body = `<div style="display:flex;gap:10px;align-items:center"><span class="spinner" style="width:18px;height:18px;margin:0;border-width:2px"></span><span class="small">${esc(S.planning.text)}</span></div>`;
   } else {
-    const eff = ev ? `${fmt(num(trip.vehicleSnapshot.ev.miPerKwh), 2)} mi/kWh` : `${fmt(num(trip.vehicleSnapshot.gas.mpg), 1)} MPG`;
-    const range = fmt(mpp * 100);
+    const liveRate = planned && num(trip.energyPlan.liveRate);
+    const eff = liveRate
+      ? `your real ${fmt(liveRate, ev ? 2 : 1)} ${ev ? 'mi/kWh' : 'MPG'}`
+      : (ev ? `${fmt(num(trip.vehicleSnapshot.ev.miPerKwh), 2)} mi/kWh` : `${fmt(num(trip.vehicleSnapshot.gas.mpg), 1)} MPG`);
+    const range = fmt((liveRate ? (ev ? liveRate * num(trip.vehicleSnapshot.ev.batteryKwh) : liveRate * num(trip.vehicleSnapshot.gas.tankGal)) / 100 : mpp) * 100);
     const line = planned
       ? `${count} ${ev ? 'charging' : 'fuel'} stop${count === 1 ? '' : 's'} · planned at ${eff} (about ${range} mi per full ${ev ? 'charge' : 'tank'})`
       : `Not planned yet. Uses ${eff} (about ${range} mi per full ${ev ? 'charge' : 'tank'}).`;
@@ -3059,8 +3191,13 @@ function energyCardHtml(trip, stops, energy, editable) {
       ${editable ? `<button type="button" class="btn ${planned ? 'ghost' : 'primary'} sm" onclick="runPlanEnergy()">${planned ? 'Re-plan' : (ev ? 'Plan charging stops' : 'Plan fuel stops')}</button>` : ''}</div>`;
   }
   const notes = [];
-  (trip.energyPlan && trip.energyPlan.warnings || []).forEach(w => notes.push({ text: w, serious: false }));
-  if (energy) energy.warnings.forEach(w => notes.push(w));
+  if (trip.status === 'live') {
+    const n = energy ? energy.warnings.length : 0;
+    if (n) notes.push({ text: `At the rate you're getting, ${n === 1 ? 'one upcoming stop' : n + ' upcoming stops'} would be reached below your ${energy.buffer}% buffer.`, serious: false });
+  } else {
+    (trip.energyPlan && trip.energyPlan.warnings || []).forEach(w => notes.push({ text: w, serious: false }));
+    if (energy) energy.warnings.forEach(w => notes.push(w));
+  }
   const notesHtml = notes.map(n => `<div class="${n.serious ? 'error' : 'notice'}" style="margin:10px 0 0">${esc(n.text)}${editable && planned && !S.planning ? ' <button class="link" onclick="runPlanEnergy()">Re-plan</button>' : ''}</div>`).join('');
   return `<div class="card energy-card"><div class="energy-head">${ev ? ICONS.bolt('#3D8F41', 18) : ICONS.fuel('#9A6B00', 18)} <b>${label}</b></div>${body}${notesHtml}</div>`;
 }
@@ -3316,6 +3453,406 @@ function refuelSheet() {
   ${canEditTrip(trip) ? `<div class="sheet-foot"><button type="button" class="btn danger-ghost" onclick="deleteStop('${s.id}')">Remove</button></div>` : ''}`;
 }
 
+// ===================== Live mode =====================
+const isLive = t => !!t && t.status === 'live';
+
+// Writes that shouldn't wait for signal: Firestore applies them on the device right away
+// and syncs when back online, so close the sheet without waiting for the server.
+function fireWrite(p, failMsg) {
+  Promise.resolve(p).catch(err => { console.error(err); toast(failMsg || 'That didn\'t save. Check your connection.'); });
+}
+
+// Where you are in the trip: at a stop (checked in, not out) or driving to the next one
+function liveState(trip, stops) {
+  if (!isLive(trip) || !stops.length) return null;
+  const first = stops[0];
+  if (!num(first.actualOut)) return { atIdx: 0, nextIdx: 1, done: false };
+  for (let i = 1; i < stops.length; i++) {
+    const s = stops[i];
+    if (!num(s.actualIn)) return { atIdx: -1, nextIdx: i, lastIdx: i - 1, done: false };
+    if (i < stops.length - 1 && !num(s.actualOut)) return { atIdx: i, nextIdx: i + 1, done: false };
+  }
+  return { atIdx: stops.length - 1, nextIdx: -1, done: true };
+}
+
+function lateChip(ms, baseMs) {
+  if (!Number.isFinite(ms) || !Number.isFinite(baseMs)) return '';
+  const d = Math.round((ms - baseMs) / 60000);
+  if (Math.abs(d) < 5) return '<span class="late ok">On time</span>';
+  return d > 0 ? `<span class="late bad">${fmtDur(d)} late</span>` : `<span class="late good">${fmtDur(-d)} early</span>`;
+}
+
+// Device-local "YYYY-MM-DDTHH:MM" for datetime-local inputs
+function toLocalInput(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function fromLocalInput(v) {
+  if (!v) return null;
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+const dtInput = (id, ms) => `<input id="${id}" type="datetime-local" value="${ms ? toLocalInput(ms) : ''}" style="width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-input);font:inherit;background:#fff">`;
+
+// ----- The live card at the top of a trip -----
+function liveCardHtml(trip, stops, sch, editable) {
+  if (!sch.legs) return '';
+  const ev = isEvTrip(trip);
+  const en = sch.energy;
+  if (!trip.status || trip.status === 'planning') {
+    if (!editable) return '';
+    return `
+    <div class="card live-card ready">
+      <div class="live-row">
+        <div class="grow"><div class="live-title">Ready to go?</div>
+        <div class="muted small">Start the trip when you pull out. You'll check in and out at each stop, and the times update as you go.</div></div>
+        <button type="button" class="btn primary" onclick="openStartTrip()">${ICONS.route('#fff', 18)} Start trip</button>
+      </div>
+    </div>`;
+  }
+  if (trip.status === 'done') {
+    const a = num(stops[0].actualOut), b = num(stops[stops.length - 1].actualIn);
+    return `
+    <div class="card live-card done">
+      <div class="live-title">Trip complete 🎉</div>
+      <div class="muted small">${a && b ? `${fmtDur((b - a) / 60000)} from leaving ${esc(stops[0].name)} to arriving at ${esc(stops[stops.length - 1].name)}.` : 'Nice driving!'}${sch.live ? ` Your real efficiency: ${fmt(sch.live.value, ev ? 2 : 1)} ${sch.live.unit}.` : ''}</div>
+    </div>`;
+  }
+
+  const st = liveState(trip, stops);
+  const base = trip.baseline || {};
+  const effLine = sch.live
+    ? `<div class="live-eff">${ev ? ICONS.bolt('currentColor', 13) : ICONS.fuel('currentColor', 13)} Real ${ev ? 'efficiency' : 'mileage'}: <b>${fmt(sch.live.value, ev ? 2 : 1)} ${sch.live.unit}</b> over ${fmt(sch.live.miles)} mi <span class="muted">(planned ${ev ? fmt(num(trip.vehicleSnapshot.ev.miPerKwh), 2) + ' mi/kWh' : fmt(num(trip.vehicleSnapshot.gas.mpg), 1) + ' MPG'})</span></div>`
+    : '';
+
+  let html;
+  if (st.done) {
+    const last = stops[stops.length - 1];
+    html = `
+      <div class="live-title">You made it to ${esc(last.name)}!</div>
+      <div class="muted small">Arrived ${fmtTime(num(last.actualIn), stopTz(last))}.</div>
+      ${editable ? `<div class="btn-row" style="margin-top:12px"><button type="button" class="btn primary" onclick="finishTrip()">Finish trip</button></div>` : ''}`;
+  } else if (st.atIdx >= 0 && st.atIdx > 0) {
+    const s = stops[st.atIdx];
+    const tm = sch.times[s.id] || {};
+    const e = en ? en.byId[s.id] || {} : {};
+    const what = s.type === 'charge' ? `Charging to ${Math.round(num(s.targetPct) ?? energyPrefs(trip).target)}%` : s.type === 'overnight' ? 'Overnight' : s.type === 'refuel' ? 'Filling up' : '';
+    html = `
+      <div class="live-kicker">You're at</div>
+      <div class="live-title">${esc(s.name)}</div>
+      <div class="small">${what ? esc(what) + ' · ' : ''}Arrived ${fmtTime(num(s.actualIn), stopTz(s))}${Number.isFinite(e.arrive) ? ' with ' + Math.round(e.arrive) + '%' : ''} · <b>Leave ${s.type === 'overnight' ? fmtTime(tm.depart, stopTz(s), localDateOf(num(s.actualIn), stopTz(s))) : 'by ' + fmtTime(tm.depart, stopTz(s))}</b></div>
+      ${editable ? `<div class="btn-row" style="margin-top:12px"><button type="button" class="btn primary" onclick="openActuals('${s.id}','out')">Check out</button></div>` : ''}`;
+  } else {
+    const nIdx = st.nextIdx;
+    const n = stops[nIdx];
+    const tm = sch.times[n.id] || {};
+    const e = en ? en.byId[n.id] || {} : {};
+    const leg = sch.legs[nIdx - 1];
+    html = `
+      <div class="live-kicker">Next stop</div>
+      <div class="live-title">${esc(n.name)}</div>
+      <div class="small">Arrive about <b>${fmtTime(tm.arrive, stopTz(n))}</b> ${lateChip(tm.arrive, base[n.id])} · ${fmt(leg ? leg.distanceMi : 0)} mi${Number.isFinite(e.arrive) ? ` · ${socChip(e.arrive, ev)}` : ''}</div>
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn secondary" onclick="navigateTo('${n.id}')">${ICONS.route('#fff', 18)} Navigate</button>
+        ${editable ? `<button type="button" class="btn primary" onclick="openActuals('${n.id}','in')">Check in</button>` : ''}
+      </div>
+      <div class="muted small" style="margin-top:6px">${navPref() ? `Opens ${esc(NAV_APPS[navPref()].label)} · <button class="link small" onclick="openNavChooser('${n.id}')">change</button>` : ''}</div>`;
+  }
+
+  return `<div class="card live-card">${html}${effLine}${liveAlertHtml(trip, stops, sch, st, editable)}</div>`;
+}
+
+// Battery running low at the rate you're actually getting? Offer the backup or chargers near you.
+function liveAlertHtml(trip, stops, sch, st, editable) {
+  if (!isEvTrip(trip) || !sch.energy || !st || st.done) return '';
+  const fromIdx = st.atIdx > 0 ? st.atIdx : (st.nextIdx - 1);
+  const buffer = sch.energy.buffer;
+  // First upcoming stop that would be reached below the buffer
+  let low = null;
+  for (let i = Math.max(1, st.nextIdx); i < stops.length; i++) {
+    const e = sch.energy.byId[stops[i].id] || {};
+    if (Number.isFinite(e.arrive) && !e.arriveActual && e.arrive < buffer - 0.5) { low = { idx: i, pct: e.arrive }; break; }
+    if (stops[i].type === 'charge' || (stops[i].type === 'overnight' && stops[i].hotelCharging)) break;
+  }
+  if (!low) return '';
+  const target = stops[low.idx];
+  // Backup charger stored on the next charge stop, if there is one before or at the low point
+  let backup = null;
+  for (let i = Math.max(1, st.nextIdx); i <= low.idx; i++) {
+    const s = stops[i];
+    if (s.type === 'charge' && s.halfway && s.halfway.chosen) { backup = { stop: s, st: s.halfway.chosen }; break; }
+  }
+  const after = stops[fromIdx];
+  // At a charger right now? Charging a bit more here is usually the easy fix
+  let chargeMore = '';
+  const here = st.atIdx > 0 ? stops[st.atIdx] : null;
+  if (here && here.type === 'charge') {
+    const cur = num(here.targetPct) ?? energyPrefs(trip).target;
+    const want = Math.min(100, Math.ceil((cur + (buffer - low.pct) + 2) / 5) * 5);
+    if (want > cur) chargeMore = `<button type="button" class="btn primary block" onclick="chargeMoreHere('${here.id}', ${want})">${ICONS.bolt('#fff', 16)} Charge to ${want}% here instead</button>`;
+  }
+  return `
+    <div class="live-alert">
+      <div><b>${low.pct < 0 ? `At this rate you won't make it to ${esc(target.name)}.` : `At this rate you'd reach ${esc(target.name)} with about ${Math.round(low.pct)}%.`}</b></div>
+      <div class="small muted">Your buffer is ${buffer}%. ${sch.live ? `You're getting ${fmt(sch.live.value, 2)} ${sch.live.unit}.` : ''}</div>
+      ${editable ? `<div class="btn-col" style="margin-top:10px">
+        ${chargeMore}
+        ${backup ? `<button type="button" class="btn primary block" onclick="useBackup('${backup.stop.id}','${after.id}')">${ICONS.bolt('#fff', 16)} Add backup charger: ${esc(backup.st.name)}</button>` : ''}
+        <button type="button" class="btn ghost block" onclick="chargersNearMe('${after.id}')">Find chargers near me</button>
+      </div>` : ''}
+    </div>`;
+}
+
+window.chargeMoreHere = function (stopId, pct) {
+  const trip = curTrip();
+  fireWrite(updateDoc(doc(db, 'trips', trip.id, 'stops', stopId), { targetPct: pct, edited: true, updatedAt: serverTimestamp() }));
+  toast(`Charging to ${pct}% here`);
+};
+
+window.useBackup = async function (chargeStopId, afterId) {
+  const trip = curTrip();
+  const s = S.stops.find(x => x.id === chargeStopId);
+  if (!trip || !s || !s.halfway || !s.halfway.chosen) return;
+  const stops = sortedStops();
+  const i = stops.findIndex(x => x.id === afterId);
+  const a = stops[i], b = stops[i + 1];
+  if (!a || !b) return;
+  const pick = s.halfway.chosen;
+  const others = (s.halfway.options || []).filter(o => o.id !== pick.id);
+  const tz = a.tz || LOCAL_TZ;
+  fireWrite(setDoc(doc(collection(db, 'trips', trip.id, 'stops')), {
+    type: 'charge', auto: false, order: ((a.order || 0) + (b.order || 0)) / 2, targetPct: energyPrefs(trip).target,
+    name: pick.name, address: pick.address || '', lat: pick.lat, lng: pick.lng, placeId: null, tz,
+    charger: { primary: stationLite(pick), secondary: stationLite(others[0] || null), options: [pick, ...others].slice(0, 5).map(stationLite), userPicked: true },
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  }), 'Could not add the backup charger.');
+  toast('Backup charger added as your next stop');
+};
+
+window.chargersNearMe = function (afterId) {
+  if (!navigator.geolocation) { toast('Location isn\'t available on this device.'); return; }
+  openAddStop(afterId);
+  stSetType('charge');
+  const r = document.querySelector('#st-charge input[value="charge"]');
+  document.querySelectorAll('input[name="st-type"]').forEach(x => { x.checked = x.value === 'charge'; });
+  const sh = S.sheet;
+  sh.chSearching = true; chRefresh();
+  navigator.geolocation.getCurrentPosition(
+    pos => { if (S.sheet === sh) chSearchAt(pos.coords.latitude, pos.coords.longitude, 'your location', null); },
+    err => { if (S.sheet !== sh) return; sh.chSearching = false; sh.chError = 'Couldn\'t get your location. Pick a place above instead.'; chRefresh(); },
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 }
+  );
+};
+
+// ----- Start trip -----
+window.openStartTrip = function () { openSheet({ type: 'startTrip' }); };
+
+function startTripSheet() {
+  const trip = curTrip();
+  const ev = isEvTrip(trip);
+  const s0 = sortedStops()[0];
+  return `
+  ${sheetHead('Start trip')}
+  <p class="small" style="margin-top:0">Leaving <b>${esc(s0 ? s0.name : '')}</b>. You can fix the time later if you forgot to tap.</p>
+  <div class="field"><label for="sl-time">Leaving at</label>${dtInput('sl-time', Date.now())}</div>
+  <div class="field"><label for="sl-pct">${ev ? 'Battery' : 'Fuel'} right now</label><div class="unit-wrap"><input id="sl-pct" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(num(trip.startPct) ?? 100)}"><span class="unit">%</span></div></div>
+  <div class="sheet-foot"><button type="button" class="btn primary" onclick="startTrip()">Start trip</button></div>`;
+}
+
+window.startTrip = function () {
+  const trip = curTrip();
+  const stops = sortedStops();
+  const t = fromLocalInput(document.getElementById('sl-time').value) || Date.now();
+  const pct = num(document.getElementById('sl-pct').value);
+  // Leaving on a different day than planned? Move the trip to that day, so early/late compares against the right day
+  const startDate = localDateOf(t, stopTz(stops[0]));
+  // Remember the plan so the app can say how early or late you're running
+  const sch = computeSchedule({ ...trip, startDate }, stops);
+  // Day 1 is measured from when you actually left; later days keep their own planned leave times
+  const baseline = {};
+  const plannedStart = sch.times[stops[0].id] && sch.times[stops[0].id].depart;
+  const shift = Number.isFinite(plannedStart) ? t - plannedStart : 0;
+  const day1End = sch.days.length ? sch.days[0].endIdx : stops.length - 1;
+  stops.forEach((s, i) => { const tm = sch.times[s.id]; if (tm && Number.isFinite(tm.arrive)) baseline[s.id] = tm.arrive + (i <= day1End ? shift : 0); });
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'trips', trip.id), { status: 'live', startedAt: t, startDate, baseline, startPct: pct === null ? (num(trip.startPct) ?? 100) : Math.min(100, Math.max(0, pct)), updatedAt: serverTimestamp() });
+  const so = { actualOut: t, updatedAt: serverTimestamp() };
+  if (pct !== null) so.socOut = Math.min(100, Math.max(0, pct));
+  batch.update(doc(db, 'trips', trip.id, 'stops', stops[0].id), so);
+  fireWrite(batch.commit(), 'Could not start the trip.');
+  closeSheet();
+  toast('Trip started. Drive safe!');
+};
+
+// ----- Check in / check out / fix times -----
+window.openActuals = function (id, mode) { openSheet({ type: 'actuals', id, mode }); };
+
+function actualsSheet() {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const stops = sortedStops();
+  const idx = stops.findIndex(x => x.id === sh.id);
+  const s = stops[idx];
+  if (!s) return '';
+  const ev = isEvTrip(trip);
+  const isFirst = idx === 0, isLast = idx === stops.length - 1;
+  const sch = computeSchedule(trip, stops);
+  const e = sch.energy ? sch.energy.byId[s.id] || {} : {};
+  const unit = ev ? 'Battery' : 'Fuel';
+  const pctIn = num(s.socIn) ?? (Number.isFinite(e.arrive) ? Math.max(0, Math.round(e.arrive)) : '');
+  let outDefault = num(s.socOut);
+  if (outDefault === null) {
+    if (s.type === 'charge' && ev) outDefault = Math.round(num(s.targetPct) ?? energyPrefs(trip).target);
+    else if (s.type === 'refuel' && !ev) outDefault = 100;
+    else if (s.type === 'overnight' && ev && s.hotelCharging) outDefault = 100;
+    else outDefault = num(s.socIn) ?? (Number.isFinite(e.depart) ? Math.round(e.depart) : '');
+  }
+  const pctField = (id, label, v) => `<div class="field"><label for="${id}">${label} <span class="hint">optional</span></label><div class="unit-wrap"><input id="${id}" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(v)}"><span class="unit">%</span></div></div>`;
+
+  if (sh.mode === 'in') {
+    return `
+    ${sheetHead('Check in')}
+    <p class="small" style="margin-top:0">Arriving at <b>${esc(s.name)}</b>.</p>
+    <div class="field"><label for="ac-in">Arrived at</label>${dtInput('ac-in', Date.now())}</div>
+    ${pctField('ac-socin', `${unit} when you arrived`, pctIn)}
+    <p class="muted small">The % helps WellTripped work out your real ${ev ? 'efficiency' : 'mileage'} and re-check the rest of the trip.</p>
+    <div class="sheet-foot"><button type="button" class="btn primary" onclick="saveActuals('in')">Check in</button></div>`;
+  }
+  if (sh.mode === 'out') {
+    return `
+    ${sheetHead('Check out')}
+    <p class="small" style="margin-top:0">Leaving <b>${esc(s.name)}</b>.</p>
+    <div class="field"><label for="ac-out">Left at</label>${dtInput('ac-out', Date.now())}</div>
+    ${pctField('ac-socout', `${unit} when you left`, outDefault)}
+    <div class="sheet-foot"><button type="button" class="btn primary" onclick="saveActuals('out')">Check out</button></div>`;
+  }
+  // Edit / add missed times
+  return `
+  ${sheetHead('Fix times')}
+  <p class="small" style="margin-top:0"><b>${esc(s.name)}</b>. Change a time you tapped late, or add one you missed. Everything after it re-times.</p>
+  ${isFirst ? '' : `<div class="field"><label for="ac-in">Arrived at</label>${dtInput('ac-in', num(s.actualIn))}</div>${pctField('ac-socin', `${unit} when you arrived`, num(s.socIn) ?? '')}`}
+  ${isLast ? '' : `<div class="field"><label for="ac-out">Left at</label>${dtInput('ac-out', num(s.actualOut))}</div>${pctField('ac-socout', `${unit} when you left`, num(s.socOut) ?? '')}`}
+  <div class="sheet-foot">
+    <button type="button" class="btn danger-ghost" onclick="clearActuals()">Clear times</button>
+    <button type="button" class="btn primary" onclick="saveActuals('edit')">Save</button>
+  </div>`;
+}
+
+window.saveActuals = function (mode) {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const s = S.stops.find(x => x.id === sh.id);
+  if (!trip || !s) return;
+  const upd = { updatedAt: serverTimestamp() };
+  const pct = id => { const el = document.getElementById(id); if (!el) return undefined; const v = num(el.value); return v === null ? null : Math.min(100, Math.max(0, v)); };
+  const tIn = document.getElementById('ac-in'), tOut = document.getElementById('ac-out');
+  if (mode === 'in' || (mode === 'edit' && tIn)) {
+    const v = fromLocalInput(tIn.value);
+    if (mode === 'in' && !v) { toast('Pick the time you arrived.'); return; }
+    upd.actualIn = v || deleteField();
+    const p = pct('ac-socin'); if (p !== undefined) upd.socIn = p === null ? deleteField() : p;
+  }
+  if (mode === 'out' || (mode === 'edit' && tOut)) {
+    const v = fromLocalInput(tOut.value);
+    if (mode === 'out' && !v) { toast('Pick the time you left.'); return; }
+    upd.actualOut = v || deleteField();
+    const p = pct('ac-socout'); if (p !== undefined) upd.socOut = p === null ? deleteField() : p;
+    if (v && num(s.actualIn) && v < num(s.actualIn)) { toast('You can\'t leave before you arrived.'); return; }
+  }
+  if (mode === 'edit' && upd.actualOut && typeof upd.actualOut === 'number' && upd.actualIn && typeof upd.actualIn === 'number' && upd.actualOut < upd.actualIn) { toast('You can\'t leave before you arrived.'); return; }
+  fireWrite(updateDoc(doc(db, 'trips', trip.id, 'stops', s.id), upd));
+  closeSheet();
+  if (mode === 'in') toast(`Checked in at ${s.name}`);
+  else if (mode === 'out') toast(`Checked out of ${s.name}`);
+  else toast('Times updated');
+};
+
+window.clearActuals = function () {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const s = S.stops.find(x => x.id === sh.id);
+  if (!trip || !s) return;
+  fireWrite(updateDoc(doc(db, 'trips', trip.id, 'stops', s.id), { actualIn: deleteField(), actualOut: deleteField(), socIn: deleteField(), socOut: deleteField(), updatedAt: serverTimestamp() }));
+  closeSheet();
+  toast('Times cleared');
+};
+
+window.finishTrip = function () {
+  const trip = curTrip();
+  fireWrite(updateDoc(doc(db, 'trips', trip.id), { status: 'done', finishedAt: Date.now(), updatedAt: serverTimestamp() }));
+  toast('Trip finished');
+};
+
+// Back to planning, clearing every check-in (handy after a test drive)
+window.resetTripLive = function () {
+  const trip = curTrip();
+  askConfirm({
+    title: 'End the trip and clear check-ins?',
+    message: 'The trip goes back to planning and every check-in, check-out and battery entry is removed. Your stops and chargers stay.',
+    confirmLabel: 'Clear check-ins', danger: true, back: { type: 'tripSettings' },
+    action: async () => {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'trips', trip.id), { status: 'planning', startedAt: deleteField(), finishedAt: deleteField(), baseline: deleteField(), updatedAt: serverTimestamp() });
+      S.stops.forEach(s => {
+        if (s.actualIn || s.actualOut || s.socIn !== undefined || s.socOut !== undefined) {
+          batch.update(doc(db, 'trips', trip.id, 'stops', s.id), { actualIn: deleteField(), actualOut: deleteField(), socIn: deleteField(), socOut: deleteField() });
+        }
+      });
+      fireWrite(batch.commit(), 'Could not clear the check-ins.');
+      toast('Trip is back to planning');
+    }
+  });
+};
+
+// ----- Navigation -----
+const NAV_APPS = {
+  google: { label: 'Google Maps', url: s => `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving&dir_action=navigate` },
+  apple: { label: 'Apple Maps', url: s => `https://maps.apple.com/directions?destination=${s.lat},${s.lng}&mode=driving` },
+  waze: { label: 'Waze', url: s => `https://waze.com/ul?ll=${s.lat},${s.lng}&navigate=yes` }
+};
+const navPref = () => { try { const v = localStorage.getItem('wt_nav'); return NAV_APPS[v] ? v : null; } catch (e) { return null; } };
+
+window.navigateTo = function (stopId) {
+  const p = navPref();
+  if (!p) { openNavChooser(stopId); return; }
+  openNav(stopId, p);
+};
+
+window.openNavChooser = function (stopId) { openSheet({ type: 'nav', id: stopId }); };
+
+function navSheet() {
+  const s = S.stops.find(x => x.id === S.sheet.id);
+  if (!s) return '';
+  return `
+  ${sheetHead('Navigate')}
+  <p class="small" style="margin-top:0">Directions to <b>${esc(s.name)}</b>, just this leg.</p>
+  <div class="btn-col">
+    ${Object.keys(NAV_APPS).map(k => `<button type="button" class="btn ghost block" onclick="openNav('${s.id}','${k}', true)">${esc(NAV_APPS[k].label)}</button>`).join('')}
+  </div>
+  <label class="switch-row" style="margin-top:12px"><span class="txt"><b>Remember my choice</b><span class="muted small">Change it anytime from the trip</span></span><span class="switch"><input id="nav-remember" type="checkbox" checked><span></span></span></label>`;
+}
+
+window.openNav = function (stopId, app, fromSheet) {
+  const s = S.stops.find(x => x.id === stopId);
+  if (!s || !NAV_APPS[app]) return;
+  if (fromSheet) {
+    const r = document.getElementById('nav-remember');
+    try { if (r && r.checked) localStorage.setItem('wt_nav', app); } catch (e) {}
+    closeSheet();
+  }
+  window.location.href = NAV_APPS[app].url(s);
+};
+
+// Keep times moving while a trip is live
+setInterval(() => {
+  if (S.view === 'trip' && isLive(curTrip()) && !S.sheet) render();
+}, 60000);
+
+
+// Offline support: the service worker keeps a copy of the app on the device
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(err => console.warn('service worker', err)); });
+}
 </script>
 </body>
 </html>
