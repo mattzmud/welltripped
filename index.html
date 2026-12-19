@@ -216,6 +216,21 @@
   .tl-leg-info { flex: 1; color: var(--muted); font-size: 13px; }
   .add-stop { background: none; border: 1px dashed var(--border); border-radius: 999px; padding: 4px 10px; color: var(--muted); font-family: 'Nunito'; font-weight: 800; font-size: 12px; }
   .add-stop:hover { border-color: var(--green); color: var(--green-dark); }
+  .energy-card { margin-bottom: 14px; padding: 14px 16px; }
+  .energy-head { display: flex; align-items: center; gap: 8px; font-family: 'Nunito'; font-size: 15px; margin-bottom: 8px; }
+  .tl-soc { margin-top: 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .soc { display: inline-flex; align-items: center; gap: 3px; background: var(--green-soft); color: var(--green-dark); border-radius: 999px; padding: 1px 8px; font-family: 'Nunito'; font-weight: 800; font-size: 12px; }
+  .soc.low { background: var(--amber-soft); color: #9A6B00; }
+  .soc.bad { background: var(--danger-soft); color: var(--danger); }
+  .tl-backup { display: flex; align-items: center; gap: 12px; padding: 2px 0 6px; }
+  .backup-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; text-align: left; background: #F4FBFA; border: 1px dashed #9ED9D1; color: #0F766E; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13px; }
+  .backup-btn span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch-opt { display: flex; gap: 10px; align-items: center; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; flex-wrap: wrap; }
+  .ch-opt.primary { border-color: var(--green); background: var(--green-soft); }
+  .ch-opt .body { flex: 1; min-width: 180px; }
+  .ch-opt .rn { font-family: 'Nunito'; font-weight: 800; }
+  .ch-opt .ra { color: var(--muted); font-size: 13px; }
+  .ch-btns { display: flex; gap: 6px; flex-wrap: wrap; }
   .pick-row { margin-bottom: 10px; }
   .pick-label { font-family: 'Nunito'; font-weight: 800; font-size: 14px; margin-bottom: 6px; }
   .pick-val { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; }
@@ -339,6 +354,9 @@ const S = {
   tripTab: 'timeline',
   routing: false,
   routeError: '',
+  planning: null,
+  planWarnings: [],
+  _lastEnergy: null,
   sheet: null
 };
 
@@ -940,6 +958,9 @@ function sheetBody() {
   if (t === 'stop') return stopSheet();
   if (t === 'anchor') return anchorSheet();
   if (t === 'tripSettings') return tripSettingsSheet();
+  if (t === 'charger') return chargerSheet();
+  if (t === 'backup') return backupSheet();
+  if (t === 'refuel') return refuelSheet();
   if (t === 'confirm') return confirmSheet();
   return '';
 }
@@ -1741,7 +1762,9 @@ const STOP_TYPES = {
   start: { label: 'Start', icon: 'flag', color: '#3D8F41', soft: 'var(--green-soft)' },
   planned: { label: 'Stop', icon: 'pin', color: '#7C3AED', soft: 'var(--purple-soft)' },
   overnight: { label: 'Overnight', icon: 'hotel', color: '#2563EB', soft: 'var(--blue-soft)' },
-  destination: { label: 'Destination', icon: 'star', color: '#C2410C', soft: '#FFEDE3' }
+  destination: { label: 'Destination', icon: 'star', color: '#C2410C', soft: '#FFEDE3' },
+  charge: { label: 'Charge', icon: 'bolt', color: '#0F766E', soft: '#DDF4F1' },
+  refuel: { label: 'Fuel', icon: 'fuel', color: '#B45309', soft: 'var(--amber-soft)' }
 };
 
 async function lookupZones(points) {
@@ -1762,6 +1785,14 @@ function computeSchedule(trip, stops) {
   const legs = (trip.route && trip.route.sig === routeSig(stops) && Array.isArray(trip.route.legs) && trip.route.legs.length === stops.length - 1) ? trip.route.legs : null;
   out.legs = legs;
   if (legs) legs.forEach(l => { out.totalMi += l.distanceMi || 0; out.totalDriveMin += l.driveMin || 0; });
+  const energy = legs ? simulateEnergy(trip, stops, legs) : null;
+  out.energy = energy;
+  const allowMin = s => {
+    if (!s) return 0;
+    if (s.type === 'planned') return num(s.allowanceMin) || 0;
+    if (s.type === 'charge' || s.type === 'refuel') return (energy && energy.byId[s.id] && energy.byId[s.id].minutes) || (s.type === 'refuel' ? 10 : 30);
+    return 0;
+  };
 
   // Split into days at each overnight stop
   let start = 0;
@@ -1933,6 +1964,7 @@ function tripView() {
   if (!S.stopsLoaded) return '<div class="spinner" style="margin-top:20vh"></div>';
   const stops = sortedStops();
   const sch = computeSchedule(trip, stops);
+  S._lastEnergy = sch.energy;
   const v = trip.vehicleSnapshot || {};
   const vName = v.nickname || [v.year, v.make, v.model].filter(Boolean).join(' ') || 'No vehicle';
   const summary = [vName, trip.startDate ? fmtDayDate(trip.startDate) : '', sch.legs ? `${fmt(sch.totalMi)} mi` : '', sch.legs ? `${fmtDur(sch.totalDriveMin)} driving` : ''].filter(Boolean).join(' · ');
@@ -1955,7 +1987,7 @@ function tripView() {
     <button type="button" data-tab="map" class="${S.tripTab === 'map' ? 'active' : ''}" onclick="setTripTab('map')">Map</button>
   </div>
   <div class="trip-layout" id="trip-layout" data-tab="${S.tripTab === 'map' ? 'map' : 'timeline'}">
-    <div class="tl-col">${timelineHtml(trip, stops, sch, editable)}</div>
+    <div class="tl-col">${sch.legs ? energyCardHtml(trip, stops, sch.energy, editable) : ''}${timelineHtml(trip, stops, sch, editable)}</div>
     <div class="map-col"><div id="map-slot" class="map-slot"></div></div>
   </div>`;
 }
@@ -1989,25 +2021,57 @@ function timelineHtml(trip, stops, sch, editable) {
       const tz = stopTz(s);
       const isDayStart = i === day.startIdx;
       const isDayEnd = i === day.endIdx;
+      const en = sch.energy ? sch.energy.byId[s.id] || {} : {};
+      const ev = sch.energy ? sch.energy.ev : isEvTrip(trip);
+      const isCharge = s.type === 'charge', isRefuel = s.type === 'refuel';
+      const stayMin = s.type === 'planned' ? (num(s.allowanceMin) || 0) : (en.minutes || 0);
       let timeLine = '';
       if (legs) {
         if (isDayStart) timeLine = `Leave ${fmtTime(tm.depart, tz, day.date)}`;
         else if (isDayEnd) timeLine = s.type === 'overnight' ? `Check in ${fmtTime(tm.arrive, tz, day.date)}` : `Arrive ${fmtTime(tm.arrive, tz, day.date)}`;
-        else timeLine = `Arrive ${fmtTime(tm.arrive, tz, day.date)} · ${fmtDur(allowMin(s)) || 'no time set'} · Leave ${fmtTime(tm.depart, tz, day.date)}`;
+        else if (isCharge) timeLine = `Arrive ${fmtTime(tm.arrive, tz, day.date)} · charge ${fmtDur(stayMin)} · Leave ${fmtTime(tm.depart, tz, day.date)}`;
+        else timeLine = `Arrive ${fmtTime(tm.arrive, tz, day.date)} · ${fmtDur(stayMin) || 'no time set'} · Leave ${fmtTime(tm.depart, tz, day.date)}`;
         const atMs = tm.arrive || tm.depart;
         if (atMs && tzAbbr(tz, atMs) !== tzAbbr(LOCAL_TZ, atMs)) timeLine += ` <span class="tz">${esc(tzAbbr(tz, atMs))}</span>`;
       }
+      // Battery / fuel line
+      let socLine = '';
+      if (sch.energy) {
+        const showArrive = !isDayStart && en.arrive !== undefined;
+        const showDepart = !isDayEnd && en.depart !== undefined && (isDayStart || Math.round(en.depart) !== Math.round(en.arrive ?? -1));
+        if (showArrive && showDepart) socLine = `${socChip(en.arrive, ev)} <span class="muted">→</span> ${socChip(en.depart, ev)}`;
+        else if (showArrive) socLine = socChip(en.arrive, ev);
+        else if (showDepart) socLine = socChip(en.depart, ev);
+      }
       const label = isDayStart && day.index > 0 ? `Leave ${esc(s.name)}` : esc(s.name);
       const badge = s.type === 'overnight' && !isDayStart ? `<span class="badge" style="background:var(--blue-soft);color:var(--blue)">${Math.max(1, Math.round(num(s.nights) || 1))} night${(num(s.nights) || 1) > 1 ? 's' : ''}${s.hotelCharging ? ' · charging' : ''}</span>` : '';
+      const click = isCharge ? `openCharger('${s.id}')` : isRefuel ? `openRefuel('${s.id}')` : `openStop('${s.id}')`;
+      const sub = isCharge
+        ? `<div class="tl-addr">${esc(chargerMeta(s.charger && s.charger.primary))}</div>${s.charger && s.charger.secondary ? `<div class="tl-addr">Secondary: ${esc(s.charger.secondary.name)}</div>` : ''}`
+        : isRefuel ? `<div class="tl-addr">Find a station near here when you get close</div>`
+        : (!(isDayStart && day.index > 0) && s.address ? `<div class="tl-addr">${esc(s.address)}</div>` : '');
+
+      // Halfway backup charger sits just before the charge stop it backs up
+      if (isCharge && s.halfway && s.halfway.chosen) {
+        const h = s.halfway.chosen;
+        html += `
+      <div class="tl-backup">
+        <span class="tl-leg-line"></span>
+        <button type="button" class="backup-btn" onclick="openBackup('${s.id}')">${ICONS.bolt('currentColor', 14)} <span>Backup if needed: <b>${esc(h.name)}</b> · ${esc(networkLabel(h.network))}${h.maxKw ? ' · ' + fmt(h.maxKw) + ' kW' : ''}</span> <span class="chev">›</span></button>
+      </div>`;
+      }
+
       html += `
       <div class="tl-stop ${isDayStart && day.index > 0 ? 'compact' : ''}" id="stop-${s.id}">
         ${stopIconHtml(s, numOf[s.id])}
-        <button type="button" class="tl-body" ${editable ? `onclick="openStop('${s.id}')"` : ''}>
+        <button type="button" class="tl-body" ${editable || isCharge || isRefuel ? `onclick="${click}"` : ''}>
           <div class="tl-name">${label} ${badge}</div>
-          ${!(isDayStart && day.index > 0) && s.address ? `<div class="tl-addr">${esc(s.address)}</div>` : ''}
+          ${sub}
           ${timeLine ? `<div class="tl-time">${timeLine}</div>` : ''}
+          ${socLine ? `<div class="tl-soc">${socLine}</div>` : ''}
           ${s.notes && !(isDayStart && day.index > 0) ? `<div class="tl-addr">${esc(s.notes)}</div>` : ''}
         </button>
+        ${isRefuel ? `<a class="btn ghost sm" style="align-self:center" target="_blank" rel="noopener" href="https://www.google.com/maps/search/gas+station/@${s.lat},${s.lng},12z">Find gas</a>` : ''}
       </div>`;
       if (i < day.endIdx) {
         const l = legs ? legs[i] : null;
@@ -2586,6 +2650,519 @@ async function syncMap() {
     if (made) mapLayers.push(made);
   });
   if (!bounds.isEmpty()) mapObj.fitBounds(bounds, 40);
+}
+
+// ===================== Energy: charging & fuel planning =====================
+// Our network keys → names used by the national charger database
+const NETWORK_CODES = {
+  tesla: ['Tesla'], electrify_america: ['Electrify America'], ionna: ['IONNA'], evgo: ['eVgo Network'],
+  chargepoint: ['ChargePoint Network'], mercedes: ['MERCEDES_BENZ'], rivian: ['RIVIAN_ADVENTURE', 'RIVIAN_WAYPOINTS'],
+  walmart: ['WALMART'], bp_pulse: ['BP_PULSE'], shell: ['SHELL_RECHARGE'], circle_k: ['CIRCLE_K', 'COUCHE_TARD'],
+  francis: ['FCN'], blink: ['Blink Network'], ev_connect: ['EV Connect'], flo: ['FLO']
+};
+function networkLabel(code) {
+  const key = Object.keys(NETWORK_CODES).find(k => NETWORK_CODES[k].includes(code));
+  if (key) return networkName(key);
+  if (!code || code === 'Non-Networked') return 'Independent';
+  return String(code).replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+}
+
+const isEvTrip = trip => !!(trip && trip.vehicleSnapshot && trip.vehicleSnapshot.fuelType === 'ev');
+const ENERGY_TYPES = ['charge', 'refuel'];
+
+// Miles per 1% of battery or tank
+function milesPerPct(trip) {
+  const v = trip && trip.vehicleSnapshot;
+  if (!v) return null;
+  if (v.fuelType === 'ev') {
+    const eff = (trip.liveEfficiency && num(trip.liveEfficiency.value)) || num(v.ev && v.ev.miPerKwh);
+    const kwh = num(v.ev && v.ev.batteryKwh);
+    return eff && kwh ? (eff * kwh) / 100 : null;
+  }
+  const mpg = num(v.gas && v.gas.mpg), tank = num(v.gas && v.gas.tankGal);
+  return mpg && tank ? (mpg * tank) / 100 : null;
+}
+
+function energyPrefs(trip) {
+  const v = trip.vehicleSnapshot || {};
+  if (v.fuelType === 'ev') {
+    const e = v.ev || {};
+    return { buffer: num(e.arrivalBufferPct) ?? 15, target: num(e.chargeTargetPct) ?? 80 };
+  }
+  return { buffer: num(v.gas && v.gas.refuelAtPct) ?? 20, target: 100 };
+}
+
+// Minutes to DC fast charge from one % to another, scaled from the car's 10→80% time.
+// Charging slows above 80%, so those percentages count for more.
+function chargeMinutes(trip, fromPct, toPct, stationKw) {
+  const e = (trip.vehicleSnapshot && trip.vehicleSnapshot.ev) || {};
+  // A charger slower than the car's peak stretches the time (roughly in proportion)
+  const carKw = num(e.maxKw) || 150;
+  const slow = stationKw && stationKw < carKw ? carKw / stationKw : 1;
+  let tenTo80 = num(e.fastChargeMin);
+  if (!tenTo80) {
+    const kwh = num(e.batteryKwh) || 75, kw = num(e.maxKw) || 100;
+    tenTo80 = (kwh * 0.7) / (kw * 0.6) * 60;
+  }
+  const perPct = tenTo80 / 70;
+  let m = 0;
+  for (let p = Math.max(0, fromPct); p < toPct; p += 1) {
+    const step = Math.min(1, toPct - p);
+    const rate = p < 10 ? perPct * 0.9 : p < 80 ? perPct : p < 90 ? perPct * 2.2 : perPct * 3.5;
+    m += rate * step * (p < 80 ? slow : Math.max(1, slow * 0.6));
+  }
+  return toPct > fromPct ? Math.round(m + 5) : 0; // +5 min to park, plug in and start
+}
+
+// Battery/tank level at every stop, plus how long each charge stop takes
+function simulateEnergy(trip, stops, legs) {
+  const mpp = milesPerPct(trip);
+  if (!mpp || !legs) return null;
+  const ev = isEvTrip(trip);
+  const { buffer, target } = energyPrefs(trip);
+  const out = { byId: {}, warnings: [], mpp, ev, buffer };
+  let soc = Math.min(100, Math.max(0, num(trip.startPct) ?? 100));
+  stops.forEach((s, i) => {
+    const rec = {};
+    if (i > 0) { soc -= (legs[i - 1].distanceMi || 0) / mpp; rec.arrive = soc; }
+    if (s.type === 'charge' && ev) {
+      const want = Math.max(soc, num(s.targetPct) ?? target);
+      rec.minutes = chargeMinutes(trip, soc, want, num(s.charger && s.charger.primary && s.charger.primary.maxKw));
+      soc = want;
+    } else if (s.type === 'refuel' && !ev) {
+      rec.minutes = 10;
+      soc = 100;
+    } else if (s.type === 'overnight' && ev && s.hotelCharging) {
+      soc = 100;
+    }
+    if (i < stops.length - 1) rec.depart = soc;
+    out.byId[s.id] = rec;
+    if (i > 0 && rec.arrive < buffer - 0.5) {
+      out.warnings.push({ stopId: s.id, pct: rec.arrive, serious: rec.arrive < 3, text: rec.arrive < 0
+        ? `You'd run out of ${ev ? 'charge' : 'fuel'} before reaching ${s.name}.`
+        : `You'd reach ${s.name} with only ${Math.round(rec.arrive)}% ${ev ? 'battery' : 'fuel'} (your buffer is ${buffer}%).` });
+    }
+  });
+  return out;
+}
+
+// ----- Polyline helpers -----
+function decodePolyline(str) {
+  const pts = [];
+  let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    let b, shift = 0, result = 0;
+    do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+    lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+    shift = 0; result = 0;
+    do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+    lng += (result & 1) ? ~(result >> 1) : (result >> 1);
+    pts.push([lat / 1e5, lng / 1e5]);
+  }
+  return pts;
+}
+function havMi(a, b) {
+  const R = 3958.8, t = x => x * Math.PI / 180;
+  const dLat = t(b[0] - a[0]), dLng = t(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(t(a[0])) * Math.cos(t(b[0])) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// Path with cumulative miles, scaled so the last point matches the leg's road distance
+function legPath(leg) {
+  const pts = leg.polyline ? decodePolyline(leg.polyline) : [];
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + havMi(pts[i - 1], pts[i]));
+  const total = cum[cum.length - 1] || 1;
+  const k = (leg.distanceMi || total) / total;
+  return { pts, cum: cum.map(c => c * k), length: leg.distanceMi || total };
+}
+function pointAt(path, mi) {
+  const { pts, cum } = path;
+  if (!pts.length) return null;
+  if (mi <= 0) return pts[0];
+  for (let i = 1; i < pts.length; i++) {
+    if (cum[i] >= mi) {
+      const f = (mi - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1);
+      return [pts[i - 1][0] + f * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + f * (pts[i][1] - pts[i - 1][1])];
+    }
+  }
+  return pts[pts.length - 1];
+}
+// Points between two mileposts (≤ 250, thinned evenly), with their original indexes
+function slicePath(path, fromMi, toMi) {
+  const idx = [];
+  for (let i = 0; i < path.pts.length; i++) {
+    const c = path.cum[i];
+    const nextC = i + 1 < path.cum.length ? path.cum[i + 1] : Infinity;
+    const prevC = i > 0 ? path.cum[i - 1] : -Infinity;
+    if ((c >= fromMi && c <= toMi) || (c < fromMi && nextC > fromMi) || (c > toMi && prevC < toMi)) idx.push(i);
+  }
+  if (idx.length < 2) return null;
+  let keep = idx;
+  if (idx.length > 250) {
+    const step = (idx.length - 1) / 249;
+    keep = [];
+    for (let k = 0; k < 250; k++) keep.push(idx[Math.round(k * step)]);
+  }
+  return { idx: keep, points: keep.map(i => path.pts[i]) };
+}
+
+// ----- Charger scoring -----
+function scoreChargers(trip, stations) {
+  const v = trip.vehicleSnapshot || {};
+  const e = v.ev || {};
+  const order = (Array.isArray(v.chargerPriority) && v.chargerPriority.length === 4) ? v.chargerPriority : DEFAULT_PRIORITY;
+  const weights = {};
+  order.forEach((k, i) => { weights[k] = [4, 3, 2, 1][i]; });
+  const prefCodes = new Set((e.networks || []).flatMap(k => NETWORK_CODES[k] || []));
+  const carKw = num(e.maxKw) || 150;
+  return stations.map(st => {
+    const f = {
+      network: prefCodes.size ? (prefCodes.has(st.network) ? 1 : 0) : 0.5,
+      speed: st.maxKw ? Math.min(st.maxKw, carKw) / carKw : 0.35,
+      distance: 1 - Math.min(st.offRouteMi || 0, 5) / 5,
+      stalls: Math.min(st.dcPorts || 0, 8) / 8
+    };
+    let score = Object.keys(f).reduce((s, k) => s + f[k] * (weights[k] || 0), 0) / 10;
+    // Much slower than the car can take (e.g. 50 kW for a 150 kW car): rank well down
+    if (st.maxKw && st.maxKw < 100 && st.maxKw < carKw * 0.6) score *= 0.55;
+    return { ...st, score: Math.round(score * 1000) / 1000 };
+  }).sort((a, b) => (b.score - a.score) || ((b.alongMi || 0) - (a.alongMi || 0)));
+}
+
+function carConnectors(trip) {
+  const e = (trip.vehicleSnapshot && trip.vehicleSnapshot.ev) || {};
+  const native = e.connector === 'nacs' ? 'TESLA' : 'J1772COMBO';
+  const other = native === 'TESLA' ? 'J1772COMBO' : 'TESLA';
+  return e.nacsAdapter ? [native, other] : [native];
+}
+
+async function findChargers(trip, path, fromMi, toMi, corridorMi) {
+  const sl = slicePath(path, Math.max(0, fromMi), Math.min(path.length, toMi));
+  if (!sl) return [];
+  const j = await callWorker({ action: 'chargersNear', points: sl.points, corridorMi, connectors: carConnectors(trip), minKw: 50 });
+  return (j.stations || []).map(st => {
+    const i0 = sl.idx[Math.min(st.seg, sl.idx.length - 1)];
+    const i1 = sl.idx[Math.min(st.seg + 1, sl.idx.length - 1)];
+    const alongMi = path.cum[i0] + (st.t || 0) * (path.cum[i1] - path.cum[i0]);
+    return { ...st, alongMi };
+  }).filter(st => st.alongMi >= fromMi - 2 && st.alongMi <= toMi + 2);
+}
+
+const stationLite = st => st ? ({
+  id: st.id, name: st.name, address: st.address || '', lat: st.lat, lng: st.lng, network: st.network || '',
+  dcPorts: st.dcPorts || 0, maxKw: st.maxKw || null, offRouteMi: st.offRouteMi || 0, hours: st.hours || ''
+}) : null;
+
+// ----- The planner -----
+// Rebuilds charge (EV) or refuel (gas) stops between the trip's own stops.
+async function planEnergy() {
+  const trip = curTrip();
+  if (!trip || !canEditTrip(trip)) return;
+  const mpp = milesPerPct(trip);
+  const ev = isEvTrip(trip);
+  if (!mpp) { toast(ev ? 'Add the battery size and efficiency in your Garage first.' : 'Add the tank size and MPG in your Garage first.'); return; }
+  const { buffer, target } = energyPrefs(trip);
+  const all = sortedStops();
+  const fixed = all.filter(s => !ENERGY_TYPES.includes(s.type));
+  if (fixed.length < 2) return;
+
+  S.planning = { text: 'Working out the route…' }; S.planWarnings = []; render();
+  const warnings = [];
+  try {
+    const rj = await callWorker({ action: 'route', points: fixed.map(s => ({ lat: s.lat, lng: s.lng })) });
+    const legs = rj.legs;
+    const newStops = [];
+    let soc = Math.min(100, Math.max(1, num(trip.startPct) ?? 100));
+    // Charge points along the whole trip (for halfway backups): global mile, leg, local mile
+    let globalMi = 0;
+    const chargePoints = [{ globalMi: 0, legIdx: 0, mi: 0 }];
+    let lastNewStop = null;
+
+    for (let k = 0; k < fixed.length - 1; k++) {
+      const A = fixed[k], B = fixed[k + 1];
+      if (k > 0 && ev && A.type === 'overnight' && A.hotelCharging) {
+        soc = 100;
+        chargePoints.push({ globalMi, legIdx: k, mi: 0 });
+      }
+      const leg = legs[k];
+      const path = legPath(leg);
+      let pos = 0;
+      for (let guard = 0; guard < 12; guard++) {
+        const rest = path.length - pos;
+        // Enough to reach B with the buffer left?
+        if (soc - rest / mpp >= buffer) { soc -= rest / mpp; break; }
+        const reach = (soc - buffer) * mpp;
+        if (reach < 8) { warnings.push(`Not enough ${ev ? 'charge' : 'fuel'} to leave ${A.name} safely. Raise the starting %.`); soc -= rest / mpp; break; }
+        const winEnd = Math.min(path.length - 1, pos + reach * 0.96);
+        let place = null, options = [];
+        if (ev) {
+          S.planning = { text: `Finding chargers near mile ${fmt(globalMi + winEnd)}…` }; render();
+          let found = await findChargers(trip, path, Math.max(pos + 5, winEnd - 45), winEnd, 2);
+          if (!found.length) found = await findChargers(trip, path, Math.max(pos + 5, winEnd - 90), winEnd, 6);
+          if (!found.length) {
+            warnings.push(`No fast chargers found within reach after ${A.name} (around mile ${fmt(globalMi + winEnd)}). Try adding a stop or lowering your buffer.`);
+            soc -= rest / mpp; break;
+          }
+          options = scoreChargers(trip, found).slice(0, 5);
+          place = options[0];
+        } else {
+          const pt = pointAt(path, winEnd);
+          place = { lat: pt[0], lng: pt[1], alongMi: winEnd, name: 'Fill up' };
+        }
+        const along = Math.min(path.length - 1, Math.max(pos + 1, place.alongMi));
+        const arrive = soc - (along - pos) / mpp;
+        let want = target;
+        if (ev) {
+          // Charge only as much as needed to reach the next charging opportunity (hotel or destination), up to the target
+          let distToNext = path.length - along;
+          for (let m = k + 1; m < fixed.length - 1; m++) {
+            const S2 = fixed[m];
+            if (S2.type === 'overnight' && S2.hotelCharging) break;
+            distToNext += legs[m].distanceMi || 0;
+          }
+          const needed = buffer + distToNext / mpp + 3;
+          want = needed <= target ? Math.max(Math.ceil(needed / 5) * 5, Math.ceil(arrive) + 10) : target;
+          want = Math.min(100, want);
+        }
+        const frac = along / (path.length || 1);
+        const order = (A.order || 0) + ((B.order || 0) - (A.order || 0)) * Math.min(0.98, Math.max(0.02, frac));
+        const stop = ev ? {
+          type: 'charge', auto: true, order, targetPct: want,
+          name: place.name, address: place.address || '', lat: place.lat, lng: place.lng, placeId: null,
+          charger: { primary: stationLite(place), secondary: stationLite(options[1] || null), options: options.map(stationLite) },
+          _globalMi: globalMi + along, _legIdx: k, _mi: along
+        } : {
+          type: 'refuel', auto: true, order, name: 'Fill up', address: '', lat: place.lat, lng: place.lng, placeId: null,
+          _globalMi: globalMi + along, _legIdx: k, _mi: along
+        };
+        newStops.push(stop);
+        lastNewStop = stop;
+        if (ev) chargePoints.push({ globalMi: globalMi + along, legIdx: k, mi: along, stop });
+        soc = ev ? want : 100;
+        pos = along;
+      }
+      globalMi += path.length;
+    }
+
+    // Halfway backup charger for each charge stop (EV only)
+    if (ev) {
+      const paths = legs.map(legPath);
+      for (let c = 1; c < chargePoints.length; c++) {
+        const cp = chargePoints[c];
+        if (!cp.stop) continue;
+        const prev = chargePoints[c - 1];
+        const gap = cp.globalMi - prev.globalMi;
+        if (gap < 60) continue;
+        const half = prev.globalMi + gap / 2;
+        // Which leg is the halfway point on?
+        let acc = 0, li = 0;
+        while (li < paths.length - 1 && acc + paths[li].length < half) { acc += paths[li].length; li++; }
+        const local = half - acc;
+        S.planning = { text: `Finding backup chargers…` }; render();
+        try {
+          let found = await findChargers(trip, paths[li], local - 15, local + 15, 3);
+          if (!found.length) found = await findChargers(trip, paths[li], local - 30, local + 30, 6);
+          const opts = scoreChargers(trip, found).slice(0, 3).map(stationLite);
+          if (opts.length) cp.stop.halfway = { options: opts, chosen: opts[0], mile: Math.round(half) };
+        } catch (e) { console.warn('backup search', e); }
+      }
+    }
+
+    // Save: replace old auto energy stops with the new ones
+    S.planning = { text: 'Saving the plan…' }; render();
+    const startZone = fixed[0].tz || LOCAL_TZ;
+    const zones = newStops.length ? await lookupZones(newStops) : [];
+    const batch = writeBatch(db);
+    all.filter(s => ENERGY_TYPES.includes(s.type)).forEach(s => batch.delete(doc(db, 'trips', trip.id, 'stops', s.id)));
+    newStops.forEach((s, i) => {
+      const { _globalMi, _legIdx, _mi, ...data } = s;
+      batch.set(doc(collection(db, 'trips', trip.id, 'stops')), { ...data, tz: zones[i] || startZone, createdAt: serverTimestamp() });
+    });
+    batch.update(doc(db, 'trips', trip.id), { energyPlan: { plannedAt: serverTimestamp(), count: newStops.length, warnings, ev }, updatedAt: serverTimestamp() });
+    await batch.commit();
+    toast(newStops.length ? `${newStops.length} ${ev ? 'charging' : 'fuel'} stop${newStops.length > 1 ? 's' : ''} planned` : `No ${ev ? 'charging' : 'fuel'} stops needed`);
+  } catch (err) {
+    console.error('planEnergy', err);
+    toast(err.message || 'Planning failed.');
+    warnings.push(err.message || 'Planning failed.');
+  }
+  S.planning = null; S.planWarnings = warnings;
+  render();
+}
+
+window.runPlanEnergy = function () {
+  const trip = curTrip();
+  const picked = S.stops.some(s => s.type === 'charge' && s.charger && s.charger.userPicked);
+  if (picked) {
+    askConfirm({
+      title: 'Re-plan charging?',
+      message: 'This replaces your charging stops, including chargers you picked yourself.',
+      confirmLabel: 'Re-plan', action: async () => { closeSheet(); planEnergy(); }
+    });
+    return;
+  }
+  planEnergy();
+};
+
+// ----- Timeline pieces -----
+function energyCardHtml(trip, stops, energy, editable) {
+  const ev = isEvTrip(trip);
+  const mpp = milesPerPct(trip);
+  const count = stops.filter(s => ENERGY_TYPES.includes(s.type)).length;
+  const planned = !!trip.energyPlan;
+  const label = ev ? 'Charging plan' : 'Fuel plan';
+  let body;
+  if (!mpp) {
+    body = `<p class="muted small" style="margin:0">Add ${ev ? 'the usable battery and efficiency' : 'the tank size and MPG'} for this vehicle in your Garage, then save the trip again to refresh its copy.</p>`;
+  } else if (S.planning) {
+    body = `<div style="display:flex;gap:10px;align-items:center"><span class="spinner" style="width:18px;height:18px;margin:0;border-width:2px"></span><span class="small">${esc(S.planning.text)}</span></div>`;
+  } else {
+    const eff = ev ? `${fmt(num(trip.vehicleSnapshot.ev.miPerKwh), 2)} mi/kWh` : `${fmt(num(trip.vehicleSnapshot.gas.mpg), 1)} MPG`;
+    const range = fmt(mpp * 100);
+    const line = planned
+      ? `${count} ${ev ? 'charging' : 'fuel'} stop${count === 1 ? '' : 's'} · planned at ${eff} (about ${range} mi per full ${ev ? 'charge' : 'tank'})`
+      : `Not planned yet. Uses ${eff} (about ${range} mi per full ${ev ? 'charge' : 'tank'}).`;
+    body = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="small" style="flex:1;min-width:180px">${line}</span>
+      ${editable ? `<button type="button" class="btn ${planned ? 'ghost' : 'primary'} sm" onclick="runPlanEnergy()">${planned ? 'Re-plan' : (ev ? 'Plan charging stops' : 'Plan fuel stops')}</button>` : ''}</div>`;
+  }
+  const notes = [];
+  (trip.energyPlan && trip.energyPlan.warnings || []).forEach(w => notes.push({ text: w, serious: false }));
+  if (energy) energy.warnings.forEach(w => notes.push(w));
+  const notesHtml = notes.map(n => `<div class="${n.serious ? 'error' : 'notice'}" style="margin:10px 0 0">${esc(n.text)}${editable && planned && !S.planning ? ' <button class="link" onclick="runPlanEnergy()">Re-plan</button>' : ''}</div>`).join('');
+  return `<div class="card energy-card"><div class="energy-head">${ev ? ICONS.bolt('#3D8F41', 18) : ICONS.fuel('#9A6B00', 18)} <b>${label}</b></div>${body}${notesHtml}</div>`;
+}
+
+function socChip(pct, ev) {
+  if (pct === undefined || pct === null || !Number.isFinite(pct)) return '';
+  const p = Math.round(pct);
+  const cls = p < 10 ? 'bad' : p < 20 ? 'low' : '';
+  return `<span class="soc ${cls}">${ev ? ICONS.bolt('currentColor', 12) : ICONS.fuel('currentColor', 12)}${p}%</span>`;
+}
+
+function chargerMeta(st) {
+  if (!st) return '';
+  return [networkLabel(st.network), st.maxKw ? `${fmt(st.maxKw)} kW` : '', st.dcPorts ? `${st.dcPorts} stall${st.dcPorts > 1 ? 's' : ''}` : '', st.offRouteMi > 0.3 ? `${fmt(st.offRouteMi, 1)} mi off route` : ''].filter(Boolean).join(' · ');
+}
+
+// ----- Charger choice sheet -----
+window.openCharger = function (id) { openSheet({ type: 'charger', id }); };
+
+function chargerSheet() {
+  const sh = S.sheet;
+  const s = S.stops.find(x => x.id === sh.id);
+  if (!s) return '';
+  const c = s.charger || {};
+  const trip = curTrip();
+  const editable = canEditTrip(trip);
+  const opts = c.options || [];
+  const rows = opts.map((o, i) => {
+    const isP = c.primary && c.primary.id === o.id;
+    const isS = c.secondary && c.secondary.id === o.id;
+    return `
+    <div class="ch-opt ${isP ? 'primary' : ''}">
+      <div class="body">
+        <div class="rn">${esc(o.name)} ${isP ? '<span class="badge ok">Primary</span>' : ''}${isS ? '<span class="badge" style="background:var(--purple-soft);color:var(--purple)">Secondary</span>' : ''}</div>
+        <div class="ra">${esc(chargerMeta(o))}</div>
+        <div class="ra">${esc(o.address)}</div>
+      </div>
+      ${editable ? `<div class="ch-btns">
+        <button type="button" class="btn ${isP ? 'primary' : 'ghost'} sm" ${isP ? 'disabled' : ''} onclick="pickCharger('${s.id}',${i},'primary')">Primary</button>
+        <button type="button" class="btn ghost sm" ${isS || isP ? 'disabled' : ''} onclick="pickCharger('${s.id}',${i},'secondary')">Secondary</button>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+  const energy = (S._lastEnergy && S._lastEnergy.byId[s.id]) || {};
+  return `
+  ${sheetHead('Charging stop')}
+  <p class="small" style="margin-top:0">Arrive with about <b>${Math.round(energy.arrive ?? 0)}%</b>, charge to <b>${Math.round(num(s.targetPct) ?? 80)}%</b> (about ${fmtDur(energy.minutes || 0)}).</p>
+  ${editable ? `<div class="field"><label for="ch-target">Charge to</label><div class="unit-wrap"><input id="ch-target" type="number" inputmode="decimal" min="10" max="100" step="5" value="${esc(num(s.targetPct) ?? 80)}"><span class="unit">%</span></div></div>` : ''}
+  <div class="section-label" style="margin-top:6px">Chargers</div>
+  <p class="muted small">Pick a primary and a secondary in case the first is busy or broken. The trip is routed through the primary.</p>
+  ${rows || '<p class="muted small">No other chargers were found nearby.</p>'}
+  <div class="btn-row" style="margin-top:6px"><a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.lat + ',' + s.lng)}">Open in Google Maps</a></div>
+  ${editable ? `<div class="sheet-foot">
+    <button type="button" class="btn danger-ghost" onclick="deleteStop('${s.id}')">Remove</button>
+    <button type="button" class="btn primary" onclick="saveChargeTarget('${s.id}', this)">Save</button>
+  </div>` : ''}`;
+}
+
+window.pickCharger = async function (stopId, idx, role) {
+  const trip = curTrip();
+  const s = S.stops.find(x => x.id === stopId);
+  if (!trip || !s || !s.charger) return;
+  const o = s.charger.options[idx];
+  if (!o) return;
+  const c = { ...s.charger, userPicked: true };
+  const upd = { updatedAt: serverTimestamp() };
+  if (role === 'primary') {
+    if (c.secondary && c.secondary.id === o.id) c.secondary = c.primary;
+    c.primary = o;
+    Object.assign(upd, { name: o.name, address: o.address || '', lat: o.lat, lng: o.lng });
+  } else {
+    c.secondary = o;
+  }
+  upd.charger = c;
+  try { await updateDoc(doc(db, 'trips', trip.id, 'stops', stopId), upd); renderSheet(); }
+  catch (err) { console.error(err); toast('Could not save that choice.'); }
+};
+
+window.saveChargeTarget = async function (stopId, btn) {
+  const trip = curTrip();
+  const v = num(document.getElementById('ch-target').value);
+  if (v === null) { closeSheet(); return; }
+  setBusy(btn, true, 'Saving…');
+  try {
+    await updateDoc(doc(db, 'trips', trip.id, 'stops', stopId), { targetPct: Math.min(100, Math.max(10, v)), updatedAt: serverTimestamp() });
+    closeSheet();
+  } catch (err) { console.error(err); toast('Could not save.'); setBusy(btn, false); }
+};
+
+// ----- Halfway backup sheet -----
+window.openBackup = function (id) { openSheet({ type: 'backup', id }); };
+
+function backupSheet() {
+  const sh = S.sheet;
+  const s = S.stops.find(x => x.id === sh.id);
+  if (!s || !s.halfway) return '';
+  const trip = curTrip();
+  const editable = canEditTrip(trip);
+  const h = s.halfway;
+  return `
+  ${sheetHead('Backup charger')}
+  <p class="small" style="margin-top:0">If you're using more battery than planned before <b>${esc(s.name)}</b>, stop here instead (around mile ${fmt(h.mile)}). It isn't part of the timing unless you use it.</p>
+  ${h.options.map((o, i) => {
+    const on = h.chosen && h.chosen.id === o.id;
+    return `<div class="ch-opt ${on ? 'primary' : ''}"><div class="body"><div class="rn">${esc(o.name)} ${on ? '<span class="badge ok">Backup</span>' : ''}</div><div class="ra">${esc(chargerMeta(o))}</div><div class="ra">${esc(o.address)}</div></div>
+      <div class="ch-btns">${editable && !on ? `<button type="button" class="btn ghost sm" onclick="pickBackup('${s.id}',${i})">Use this</button>` : ''}
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(o.lat + ',' + o.lng)}">Directions</a></div></div>`;
+  }).join('')}`;
+}
+
+window.pickBackup = async function (stopId, idx) {
+  const trip = curTrip();
+  const s = S.stops.find(x => x.id === stopId);
+  if (!trip || !s || !s.halfway) return;
+  try { await updateDoc(doc(db, 'trips', trip.id, 'stops', stopId), { 'halfway.chosen': s.halfway.options[idx], updatedAt: serverTimestamp() }); renderSheet(); }
+  catch (err) { console.error(err); toast('Could not save that choice.'); }
+};
+
+// ----- Refuel sheet -----
+window.openRefuel = function (id) { openSheet({ type: 'refuel', id }); };
+
+function refuelSheet() {
+  const sh = S.sheet;
+  const s = S.stops.find(x => x.id === sh.id);
+  if (!s) return '';
+  const trip = curTrip();
+  const energy = (S._lastEnergy && S._lastEnergy.byId[s.id]) || {};
+  return `
+  ${sheetHead('Fuel stop')}
+  <p class="small" style="margin-top:0">You'll be down to about <b>${Math.round(energy.arrive ?? 0)}%</b> of a tank around here. The plan allows 10 minutes.</p>
+  <div class="btn-col">
+    <a class="btn primary block" target="_blank" rel="noopener" href="https://www.google.com/maps/search/gas+station/@${s.lat},${s.lng},12z">Find gas stations nearby</a>
+  </div>
+  ${canEditTrip(trip) ? `<div class="sheet-foot"><button type="button" class="btn danger-ghost" onclick="deleteStop('${s.id}')">Remove</button></div>` : ''}`;
 }
 
 </script>
