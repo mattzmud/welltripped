@@ -373,7 +373,7 @@ async function callWorkerPublic(payload) {
     body: JSON.stringify(payload)
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.ok) throw new Error(j.error || 'Request failed');
+  if (!r.ok || !j.ok) { const e = new Error(j.error || 'Request failed'); e.data = j; throw e; }
   return j;
 }
 
@@ -1082,12 +1082,62 @@ function lookupHtml(open) {
           <select id="lk-year" onchange="lkYear(this.value)"><option value="">Year</option>${years.map(y => `<option value="${y}">${y}</option>`).join('')}</select>
           <select id="lk-make" onchange="lkMake(this.value)" disabled><option value="">Make</option></select>
         </div>
-        <select id="lk-model" onchange="lkModel(this.value)" disabled><option value="">Model</option></select>
-        <select id="lk-trim" onchange="lkTrim(this.value)" disabled><option value="">Trim / version</option></select>
+        <div id="lk-epa">
+          <select id="lk-model" onchange="lkModel(this.value)" disabled><option value="">Model</option></select>
+          <select id="lk-trim" onchange="lkTrim(this.value)" disabled><option value="">Trim / version</option></select>
+        </div>
+        <div id="lk-manual" style="display:none">
+          <input id="lk-mmodel" type="text" maxlength="60" placeholder="Model, e.g. Mustang Mach-E" oninput="lkManualCheck()" style="margin-bottom:10px">
+          <input id="lk-mtrim" type="text" maxlength="60" placeholder="Trim (optional), e.g. RWD Extended Range" oninput="lkManualCheck()" style="margin-bottom:10px">
+        </div>
         <button type="button" id="lk-go" class="btn secondary block" onclick="lkGo(this)" disabled>Look up specs</button>
         <p class="lk-msg" id="lk-msg"></p>
+        <p class="small center" style="margin:10px 0 0"><button type="button" class="link" id="lk-switch" onclick="lkToggleManual()">Can't find it? Type it in instead</button></p>
       </div>
     </details>`;
+}
+
+// Typed mode: used when the EPA database is down or the trim isn't listed. Claude suggests every number.
+window.lkManual = function (on, reason) {
+  const sh = S.sheet;
+  if (!sh || !sh.lk) return;
+  sh.lk.manual = !!on;
+  sh.lk.epaId = null;
+  const epa = document.getElementById('lk-epa');
+  const man = document.getElementById('lk-manual');
+  const sw = document.getElementById('lk-switch');
+  const makeSel = document.getElementById('lk-make');
+  if (!epa || !man || !makeSel) return;
+  epa.style.display = on ? 'none' : '';
+  man.style.display = on ? '' : 'none';
+  if (sw) sw.textContent = on ? 'Pick from the EPA list instead' : 'Can\'t find it? Type it in instead';
+  // Swap the make dropdown for a text box (and back)
+  const holder = makeSel.parentElement;
+  const existing = document.getElementById('lk-mmake');
+  if (on && !existing) {
+    makeSel.style.display = 'none';
+    makeSel.insertAdjacentHTML('afterend', '<input id="lk-mmake" type="text" maxlength="40" placeholder="Make, e.g. Ford" oninput="lkManualCheck()">');
+  } else if (!on && existing) {
+    existing.remove();
+    makeSel.style.display = '';
+  }
+  lkMsg(on ? (reason ? reason + ' ' : '') + 'Type the vehicle in and Claude will suggest every number, including efficiency or MPG.' : '');
+  if (on) lkManualCheck(); else { lkGoEnabled(false); const y = document.getElementById('lk-year').value; if (y) lkYear(y); }
+};
+
+window.lkToggleManual = function () { lkManual(!(S.sheet && S.sheet.lk && S.sheet.lk.manual)); };
+
+window.lkManualCheck = function () {
+  if (!S.sheet || !S.sheet.lk || !S.sheet.lk.manual) return;
+  const y = document.getElementById('lk-year')?.value;
+  const mk = (document.getElementById('lk-mmake')?.value || '').trim();
+  const md = (document.getElementById('lk-mmodel')?.value || '').trim();
+  lkGoEnabled(!!(y && mk && md));
+};
+
+function lkEpaFailed(err, fallbackText) {
+  if (err && err.data && err.data.epaDown) { lkManual(true, err.message); return; }
+  lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : fallbackText);
 }
 
 function lkSelect(id, items, placeholder, loading) {
@@ -1111,6 +1161,7 @@ async function epaOptions(level, args) {
 function lkGoEnabled(on) { const b = document.getElementById('lk-go'); if (b) b.disabled = !on; }
 
 window.lkYear = async function (year) {
+  if (S.sheet && S.sheet.lk && S.sheet.lk.manual) { lkManualCheck(); return; }
   lkSelect('lk-model', [], 'Model'); lkSelect('lk-trim', [], 'Trim / version'); lkGoEnabled(false); lkMsg('');
   if (S.sheet && S.sheet.lk) S.sheet.lk.epaId = null;
   if (!year) { lkSelect('lk-make', [], 'Make'); return; }
@@ -1120,7 +1171,7 @@ window.lkYear = async function (year) {
     if (document.getElementById('lk-year')?.value !== year) return;
     lkSelect('lk-make', items, 'Make');
     if (!items.length) lkMsg('No vehicles listed for that year.');
-  } catch (err) { console.error(err); lkSelect('lk-make', [], 'Make'); lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : 'Couldn\'t load makes. Try again.'); }
+  } catch (err) { console.error(err); lkSelect('lk-make', [], 'Make'); lkEpaFailed(err, 'Couldn\'t load makes. Try again.'); }
 };
 
 window.lkMake = async function (make) {
@@ -1133,7 +1184,7 @@ window.lkMake = async function (make) {
     const items = await epaOptions('models', { year, make });
     if (document.getElementById('lk-make')?.value !== make) return;
     lkSelect('lk-model', items, 'Model');
-  } catch (err) { console.error(err); lkSelect('lk-model', [], 'Model'); lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : 'Couldn\'t load models. Try again.'); }
+  } catch (err) { console.error(err); lkSelect('lk-model', [], 'Model'); lkEpaFailed(err, 'Couldn\'t load models. Try again.'); }
 };
 
 window.lkModel = async function (model) {
@@ -1151,7 +1202,7 @@ window.lkModel = async function (model) {
       document.getElementById('lk-trim').value = items[0].value;
       lkTrim(items[0].value);
     }
-  } catch (err) { console.error(err); lkSelect('lk-trim', [], 'Trim / version'); lkMsg((err && err.message && err.message !== 'Request failed') ? err.message : 'Couldn\'t load versions. Try again.'); }
+  } catch (err) { console.error(err); lkSelect('lk-trim', [], 'Trim / version'); lkEpaFailed(err, 'Couldn\'t load versions. Try again.'); }
 };
 
 window.lkTrim = function (id) {
@@ -1189,14 +1240,29 @@ function setField(name, value, looked) {
 
 window.lkGo = async function (btn) {
   const sh = S.sheet;
-  const epaId = sh && sh.lk && sh.lk.epaId;
-  if (!epaId) return;
+  if (!sh || !sh.lk) return;
+  const manual = !!sh.lk.manual;
+  const epaId = sh.lk.epaId;
+  let payload;
+  if (manual) {
+    payload = { action: 'specLookup', manual: {
+      year: document.getElementById('lk-year').value,
+      make: (document.getElementById('lk-mmake')?.value || '').trim(),
+      model: (document.getElementById('lk-mmodel')?.value || '').trim(),
+      trim: (document.getElementById('lk-mtrim')?.value || '').trim()
+    } };
+    if (!payload.manual.year || !payload.manual.make || !payload.manual.model) return;
+  } else {
+    if (!epaId) return;
+    payload = { action: 'specLookup', epaId };
+  }
   setBusy(btn, true, 'Looking up…');
   lkMsg('');
   try {
-    const j = await callWorker({ action: 'specLookup', epaId });
+    const j = await callWorker(payload);
     if (S.sheet !== sh) return;
     const sp = j.specs || {};
+    sh.lk.looked = sp.source === 'ai' ? 'claude' : 'epa';
     const f = document.getElementById('vform');
 
     // Switch Electric/Gas to match the vehicle
@@ -1227,6 +1293,7 @@ window.lkGo = async function (btn) {
 
     const msgs = [];
     if (j.epa && j.epa.phev) msgs.push('This is a plug-in hybrid, so it\'s set up as a gas vehicle.');
+    if (sp.source === 'ai') msgs.push('All numbers are suggestions from Claude, not EPA data.');
     if (sp.fuelType === 'ev' && sp.miPerKwhSource === 'epa_label') msgs.push('Efficiency is the EPA label figure, which includes charging losses, so your car\'s screen will usually show a bit higher.');
     if (!sp.aiOk) msgs.push('Battery and charging details couldn\'t be looked up right now.');
     if (sp.note) msgs.push(sp.note);
@@ -1235,7 +1302,8 @@ window.lkGo = async function (btn) {
     toast('Specs filled in. Check them before saving.');
   } catch (err) {
     console.error(err);
-    lkMsg(err.message || 'Lookup failed. Try again.');
+    if (!manual && err.data && err.data.epaDown) lkManual(true, err.message);
+    else lkMsg(err.message || 'Lookup failed. Try again.');
   }
   setBusy(btn, false);
 };
@@ -1347,7 +1415,7 @@ window.saveVehicle = async function (e) {
   try {
     const ref = sh.id ? doc(db, 'users', S.user.uid, 'vehicles', sh.id) : doc(collection(db, 'users', S.user.uid, 'vehicles'));
     if (!sh.id) data.createdAt = serverTimestamp();
-    if (sh.lk && sh.lk.epaId) data.specSource = { epaId: parseInt(sh.lk.epaId, 10) || null, lookedUpAt: serverTimestamp() };
+    if (sh.lk && sh.lk.looked) data.specSource = { epaId: sh.lk.epaId ? (parseInt(sh.lk.epaId, 10) || null) : null, via: sh.lk.looked, lookedUpAt: serverTimestamp() };
     await setDoc(ref, data, { merge: true });
     closeSheet();
     toast(sh.id ? 'Vehicle saved' : 'Vehicle added');
