@@ -179,6 +179,56 @@
   .icon-pick span { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--border); background: #fff; display: grid; place-items: center; cursor: pointer; }
   .icon-pick input:checked + span { border-color: var(--purple); background: var(--purple-soft); }
 
+  /* Trip view */
+  .main.wide { max-width: 1180px; }
+  .back { background: none; border: 0; color: var(--muted); font-family: 'Nunito'; font-weight: 800; padding: 0; margin-bottom: 6px; }
+  .seg > button { flex: 1; border: 0; background: none; padding: 9px 6px; border-radius: 8px; font-family: 'Nunito'; font-weight: 800; color: var(--muted); }
+  .seg > button.active { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.06); color: var(--text); }
+  .trip-tabs { margin-bottom: 14px; }
+  .trip-layout .map-col { display: none; }
+  .trip-layout[data-tab="map"] .tl-col { display: none; }
+  .trip-layout[data-tab="map"] .map-col { display: block; }
+  .map-slot { height: calc(100vh - 260px); min-height: 360px; border-radius: var(--r-card); overflow: hidden; border: 1px solid var(--border); background: #E9E5DC; }
+  .map-canvas { width: 100%; height: 100%; }
+  .map-empty { padding: 24px; color: var(--muted); font-size: 14px; text-align: center; }
+  .day-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 10px; }
+  .day-head:first-child { margin-top: 0; }
+  .day-head .grow { flex: 1; min-width: 160px; }
+  .day-title { font-family: 'Nunito'; font-weight: 900; font-size: 18px; }
+  .anchor-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #E2D4FC; background: var(--purple-soft); color: var(--purple); border-radius: 999px; padding: 6px 12px; font-family: 'Nunito'; font-weight: 800; font-size: 13px; }
+  .anchor-chip[disabled] { cursor: default; }
+  .tl { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 10px 14px; }
+  .tl-stop { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-radius: 10px; transition: background .3s ease; }
+  .tl-stop.flash { background: var(--amber-soft); }
+  .tl-dot { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; font-family: 'Nunito'; font-size: 14px; position: relative; z-index: 1; }
+  .tl-body { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+  .tl-body[onclick] { cursor: pointer; }
+  .tl-name { font-family: 'Nunito'; font-weight: 800; font-size: 16px; }
+  .tl-stop.compact .tl-name { font-size: 15px; color: var(--muted); }
+  .tl-addr { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl-time { font-size: 14px; font-weight: 700; margin-top: 2px; }
+  .tl-time .tz { font-weight: 600; color: var(--muted); font-size: 12px; }
+  .tl-leg { display: flex; align-items: center; gap: 12px; min-height: 34px; }
+  .tl-leg-line { width: 34px; align-self: stretch; position: relative; flex-shrink: 0; }
+  .tl-leg-line::before { content: ''; position: absolute; left: 16px; top: -8px; bottom: -8px; border-left: 2px dashed var(--border); }
+  .tl-leg-info { flex: 1; color: var(--muted); font-size: 13px; }
+  .add-stop { background: none; border: 1px dashed var(--border); border-radius: 999px; padding: 4px 10px; color: var(--muted); font-family: 'Nunito'; font-weight: 800; font-size: 12px; }
+  .add-stop:hover { border-color: var(--green); color: var(--green-dark); }
+  .pick-row { margin-bottom: 10px; }
+  .pick-label { font-family: 'Nunito'; font-weight: 800; font-size: 14px; margin-bottom: 6px; }
+  .pick-val { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; }
+  .pick-val .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .pick-val .body b { font-family: 'Nunito'; }
+  .pick-row.open .pick-val { border-color: var(--green); }
+  .picker { margin-top: 10px; }
+  @media (min-width: 1024px) {
+    .trip-tabs { display: none; }
+    .trip-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .trip-layout .tl-col, .trip-layout[data-tab="map"] .tl-col { display: block; }
+    .trip-layout .map-col, .trip-layout[data-tab] .map-col { display: block; position: sticky; top: 76px; }
+    .map-slot { height: calc(100vh - 110px); }
+  }
+
   /* Rows */
   .row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
   .row:first-child { border-top: 0; }
@@ -240,7 +290,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, setDoc, deleteDoc, collection, onSnapshot, serverTimestamp
+  doc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, serverTimestamp, query, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 // ===================== CONFIG — paste your values =====================
@@ -253,6 +303,8 @@ const FIREBASE_CONFIG = {
   appId: "1:1028498235524:web:8253312a87e2e5552162d1"
 };
 const WORKER_URL = 'https://welltripped-worker.matt-zmud.workers.dev';
+const MAPS_BROWSER_KEY = 'AIzaSyAb1qP18LBaoJZvaZMH1F8_4VNV4-12PM8';   // Google Maps JavaScript API key, restricted to trip.wellreadco.app
+const MAP_ID = 'DEMO_MAP_ID';                         // optional: your own Map ID from Google Cloud → Map Management
 // ======================================================================
 
 const fbApp = initializeApp(FIREBASE_CONFIG);
@@ -276,6 +328,15 @@ const S = {
   vehiclesLoaded: false,
   places: [],
   placesLoaded: false,
+  trips: [],
+  tripsLoaded: false,
+  tripId: null,
+  stops: [],
+  stopsFor: null,
+  stopsLoaded: false,
+  tripTab: 'timeline',
+  routing: false,
+  routeError: '',
   sheet: null
 };
 
@@ -394,6 +455,7 @@ const ICONS = {
   pin: (c = 'currentColor', s = 24) => svg('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', c, s),
   route: (c = 'currentColor', s = 24) => svg('<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H17a3.5 3.5 0 0 0 0-7H7a3.5 3.5 0 0 1 0-7h8.5"/>', c, s),
   search: (c = 'currentColor', s = 24) => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', c, s),
+  clock: (c = 'currentColor', s = 24) => svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', c, s),
   user: (c = 'currentColor', s = 24) => svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', c, s),
   grip: (c = 'currentColor', s = 20) => svg('<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>', c, s, 2.5),
   home: (c = 'currentColor', s = 22) => svg('<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>', c, s),
@@ -441,6 +503,13 @@ function startListeners() {
     S.placesLoaded = true;
     render();
   }, err => { console.error('places listener', err); toast('Could not load your places.'); }));
+
+  unsubs.push(onSnapshot(query(collection(db, 'trips'), where('memberUids', 'array-contains', uid)), snap => {
+    S.trips = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    S.tripsLoaded = true;
+    if (S.view === 'trip' && S.tripId && !tripById(S.tripId)) { S.view = 'trips'; S.tripId = null; }
+    render();
+  }, err => { console.error('trips listener', err); toast('Could not load your trips.'); }));
 }
 
 onAuthStateChanged(auth, async user => {
@@ -449,6 +518,8 @@ onAuthStateChanged(auth, async user => {
   S.booting = false;
   if (!user) {
     S.profile = null; S.vehicles = []; S.vehiclesLoaded = false; S.places = []; S.placesLoaded = false;
+    S.trips = []; S.tripsLoaded = false; S.tripId = null; if (S.view === 'trip') S.view = 'trips';
+    syncStopsListener();
     S.sheet = null;
     renderSheet();
     render();
@@ -636,15 +707,20 @@ function render() {
   if (S.action) { app.innerHTML = actionView(); return; }
   if (S.booting) { app.innerHTML = '<div class="spinner"></div>'; return; }
   if (!S.user) { app.innerHTML = authView(); return; }
+  syncStopsListener();
 
   let body;
-  if (S.view === 'garage') body = garageView();
+  if (S.view === 'trip') body = tripView();
+  else if (S.view === 'garage') body = garageView();
   else if (S.view === 'places') body = placesView();
   else if (S.view === 'profile') body = profileView();
   else body = tripsView();
 
-  app.innerHTML = headerView() + `<main class="main">${body}</main>` + tabBarView();
+  app.innerHTML = headerView() + `<main class="main ${S.view === 'trip' ? 'wide' : ''}">${body}</main>` + tabBarView();
+  if (S.view === 'trip' && S.stopsLoaded) { syncMap(); ensureRoute(); }
 }
+
+const navKey = () => (S.view === 'trip' ? 'trips' : S.view);
 
 const NAV = [
   ['trips', 'Trips', 'route'],
@@ -658,7 +734,7 @@ function headerView() {
   <header class="header"><div class="header-inner">
     <a class="brand" onclick="go('trips')"><span class="brand-mark">${ICONS.road()}</span><span>Well<b>Tripped</b></span></a>
     <nav class="header-nav">
-      ${NAV.map(([k, l]) => `<button class="${S.view === k ? 'active' : ''}" onclick="go('${k}')">${l}</button>`).join('')}
+      ${NAV.map(([k, l]) => `<button class="${navKey() === k ? 'active' : ''}" onclick="go('${k}')">${l}</button>`).join('')}
     </nav>
   </div></header>`;
 }
@@ -666,7 +742,7 @@ function headerView() {
 function tabBarView() {
   return `
   <nav class="tabbar">
-    ${NAV.map(([k, l, ic]) => `<button class="tab ${S.view === k ? 'active' : ''}" onclick="go('${k}')">${ICONS[ic]()}${l}</button>`).join('')}
+    ${NAV.map(([k, l, ic]) => `<button class="tab ${navKey() === k ? 'active' : ''}" onclick="go('${k}')">${ICONS[ic]()}${l}</button>`).join('')}
   </nav>`;
 }
 
@@ -711,31 +787,6 @@ function authView() {
     `;
   }
   return `<div class="auth-wrap"><div class="auth-card">${brandBlock('Road trips, charge stops and arrival times, all in one place.')}<div class="card">${form}</div></div></div>`;
-}
-
-// ----- Trips (placeholder until Phase 2) -----
-function tripsView() {
-  const first = S.profile?.name ? ', ' + esc(S.profile.name.split(' ')[0]) : '';
-  const hasVehicle = S.vehicles.length > 0;
-  const hasHome = S.places.some(p => p.icon === 'home');
-  const check = (done, text, action, label) => `
-    <div class="row">
-      <span class="avatar" style="background:${done ? 'var(--green-soft)' : 'var(--bg)'};color:${done ? 'var(--green-dark)' : 'var(--muted)'}">${done ? '✓' : '•'}</span>
-      <div class="who"><div class="n">${text}</div></div>
-      ${done ? '<span class="badge ok">Done</span>' : `<button class="btn ghost sm" onclick="${action}">${label}</button>`}
-    </div>`;
-  return `
-  <div class="page-head"><div class="grow"><h1>Trips</h1><p class="muted" style="margin:0">Welcome${first}!</p></div></div>
-  <div class="card empty">
-    <div class="big-icon">${ICONS.route('#3D8F41', 36)}</div>
-    <h2>Trip planning is coming next</h2>
-    <p class="muted">While it's being built, set up your Garage and saved places so they're ready when you create your first trip.</p>
-  </div>
-  <div class="section-label">Get ready</div>
-  <div class="card">
-    ${check(hasVehicle, 'Add a vehicle to your Garage', "go('garage')", 'Add')}
-    ${check(hasHome, 'Save your Home address', "openPlace(null,'home')", 'Add')}
-  </div>`;
 }
 
 // ----- Garage -----
@@ -883,6 +934,10 @@ function sheetBody() {
   if (t === 'vehicle') return vehicleSheet();
   if (t === 'place') return placeSheet();
   if (t === 'editName') return editNameSheet();
+  if (t === 'newTrip') return newTripSheet();
+  if (t === 'stop') return stopSheet();
+  if (t === 'anchor') return anchorSheet();
+  if (t === 'tripSettings') return tripSettingsSheet();
   if (t === 'confirm') return confirmSheet();
   return '';
 }
@@ -1595,6 +1650,905 @@ window.deletePlace = function (id) {
     }
   });
 };
+// ===================== Trips: time helpers =====================
+const LOCAL_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'; } catch (e) { return 'America/New_York'; } })();
+const pad2 = n => String(n).padStart(2, '0');
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+
+function addDays(dateStr, n) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}-${pad2(t.getUTCDate())}`;
+}
+
+// Offset (ms) of a time zone at a given instant
+function tzOffsetMs(utcMs, tz) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  }).formatToParts(new Date(utcMs));
+  const g = t => +parts.find(p => p.type === t).value;
+  const asUtc = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour') % 24, g('minute'), g('second'));
+  return asUtc - Math.floor(utcMs / 1000) * 1000;
+}
+
+// "2027-03-03" + "21:00" in "America/New_York" → UTC ms
+function zonedToUtc(dateStr, timeStr, tz) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const [hh, mm] = String(timeStr || '08:00').split(':').map(Number);
+  const guess = Date.UTC(y, m - 1, d, hh || 0, mm || 0);
+  const off1 = tzOffsetMs(guess, tz);
+  let t = guess - off1;
+  const off2 = tzOffsetMs(t, tz);
+  if (off2 !== off1) t = guess - off2;
+  return t;
+}
+
+function localDateOf(ms, tz) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+  return p; // YYYY-MM-DD
+}
+
+function fmtTime(ms, tz, dayDate) {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '';
+  const t = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+  if (dayDate && localDateOf(ms, tz) !== dayDate) {
+    const wd = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(new Date(ms));
+    return `${t} ${wd}`;
+  }
+  return t;
+}
+
+function fmtDayDate(dateStr) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function fmtHm(timeStr) {
+  const [h, m] = String(timeStr || '08:00').split(':').map(Number);
+  const ap = h >= 12 ? 'PM' : 'AM';
+  return `${((h + 11) % 12) + 1}:${pad2(m || 0)} ${ap}`;
+}
+
+function fmtDur(min) {
+  if (!Number.isFinite(min)) return '';
+  const m = Math.round(min);
+  const h = Math.floor(m / 60), r = m % 60;
+  if (!h) return `${r} min`;
+  return r ? `${h} h ${r} min` : `${h} h`;
+}
+
+function tzAbbr(tz, ms) {
+  try {
+    const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(ms || Date.now()));
+    return (p.find(x => x.type === 'timeZoneName') || {}).value || '';
+  } catch (e) { return ''; }
+}
+
+// ===================== Trips: data helpers =====================
+const tripById = id => S.trips.find(t => t.id === id);
+const curTrip = () => tripById(S.tripId);
+const myTripRole = t => (t && t.roles ? t.roles[S.user.uid] : null);
+const canEditTrip = t => ['owner', 'copilot'].includes(myTripRole(t));
+const sortedStops = () => [...S.stops].sort((a, b) => (a.order || 0) - (b.order || 0));
+const stopTz = s => (s && s.tz) || LOCAL_TZ;
+const allowMin = s => (s && s.type === 'planned') ? (num(s.allowanceMin) || 0) : 0;
+const routeSig = stops => stops.map(s => `${s.id}:${Number(s.lat).toFixed(5)},${Number(s.lng).toFixed(5)}`).join('|');
+
+const STOP_TYPES = {
+  start: { label: 'Start', icon: 'flag', color: '#3D8F41', soft: 'var(--green-soft)' },
+  planned: { label: 'Stop', icon: 'pin', color: '#7C3AED', soft: 'var(--purple-soft)' },
+  overnight: { label: 'Overnight', icon: 'hotel', color: '#2563EB', soft: 'var(--blue-soft)' },
+  destination: { label: 'Destination', icon: 'star', color: '#C2410C', soft: '#FFEDE3' }
+};
+
+async function lookupZones(points) {
+  try {
+    const j = await callWorker({ action: 'timezone', points: points.map(p => ({ lat: p.lat, lng: p.lng })) });
+    return (j.zones || []).map(z => z || LOCAL_TZ);
+  } catch (e) {
+    console.warn('timezone lookup', e);
+    return points.map(() => LOCAL_TZ);
+  }
+}
+
+// ===================== Trips: schedule =====================
+// Works out every arrival/departure time from the day anchors, drive times and allowances.
+function computeSchedule(trip, stops) {
+  const out = { days: [], times: {}, legs: null, conflicts: [], totalMi: 0, totalDriveMin: 0 };
+  if (!trip || stops.length < 2) return out;
+  const legs = (trip.route && trip.route.sig === routeSig(stops) && Array.isArray(trip.route.legs) && trip.route.legs.length === stops.length - 1) ? trip.route.legs : null;
+  out.legs = legs;
+  if (legs) legs.forEach(l => { out.totalMi += l.distanceMi || 0; out.totalDriveMin += l.driveMin || 0; });
+
+  // Split into days at each overnight stop
+  let start = 0;
+  let date = trip.startDate || todayStr();
+  for (let i = 1; i < stops.length; i++) {
+    const s = stops[i];
+    const isLast = i === stops.length - 1;
+    if (isLast || s.type === 'overnight') {
+      out.days.push({ index: out.days.length, startIdx: start, endIdx: i, date });
+      if (!isLast) { date = addDays(date, Math.max(1, Math.round(num(s.nights) || 1))); start = i; }
+    }
+  }
+
+  const anchors = trip.dayAnchors || {};
+  out.days.forEach(day => {
+    const a = anchors[day.index] || anchors[String(day.index)] || { kind: 'departAt', time: '08:00' };
+    day.anchor = a;
+    day.mi = 0; day.driveMin = 0;
+    if (legs) for (let i = day.startIdx; i < day.endIdx; i++) { day.mi += legs[i].distanceMi || 0; day.driveMin += legs[i].driveMin || 0; }
+    let anchorIdx = day.startIdx;
+    if (a.kind === 'arriveBy') {
+      anchorIdx = stops.findIndex(s => s.id === a.stopId);
+      if (anchorIdx <= day.startIdx || anchorIdx > day.endIdx) anchorIdx = day.endIdx;
+    }
+    day.anchorIdx = anchorIdx;
+    if (!legs) return;
+
+    let depart;
+    if (a.kind === 'arriveBy') {
+      let sum = 0;
+      for (let i = day.startIdx; i < anchorIdx; i++) {
+        sum += legs[i].driveMin || 0;
+        if (i > day.startIdx) sum += allowMin(stops[i]);
+      }
+      depart = zonedToUtc(day.date, a.time, stopTz(stops[anchorIdx])) - sum * 60000;
+    } else {
+      depart = zonedToUtc(day.date, a.time, stopTz(stops[day.startIdx]));
+    }
+    day.departMs = depart;
+    const set = (id, k, v) => { out.times[id] = out.times[id] || {}; out.times[id][k] = v; };
+    set(stops[day.startIdx].id, 'depart', depart);
+    let t = depart;
+    for (let i = day.startIdx + 1; i <= day.endIdx; i++) {
+      t += (legs[i - 1].driveMin || 0) * 60000;
+      set(stops[i].id, 'arrive', t);
+      if (i < day.endIdx) { t += allowMin(stops[i]) * 60000; set(stops[i].id, 'depart', t); }
+    }
+    day.arriveMs = t;
+  });
+
+  // Conflicts: leaving an overnight stop before you get there
+  for (let k = 1; k < out.days.length; k++) {
+    const prev = out.days[k - 1], day = out.days[k];
+    if (Number.isFinite(prev.arriveMs) && Number.isFinite(day.departMs) && day.departMs < prev.arriveMs) {
+      const s = stops[day.startIdx];
+      out.conflicts.push({ day: k, text: `Day ${k + 1} would leave ${s.name} at ${fmtTime(day.departMs, stopTz(s))}, before you arrive (${fmtTime(prev.arriveMs, stopTz(s), prev.date)}).` });
+    }
+  }
+  // Very early starts are worth a heads-up
+  out.days.forEach(day => {
+    if (!Number.isFinite(day.departMs) || day.anchor.kind !== 'arriveBy') return;
+    const s = stops[day.startIdx];
+    const lt = new Intl.DateTimeFormat('en-US', { timeZone: stopTz(s), hourCycle: 'h23', hour: '2-digit' }).format(new Date(day.departMs));
+    if (localDateOf(day.departMs, stopTz(s)) !== day.date) out.conflicts.push({ day: day.index, text: `Day ${day.index + 1}: to arrive on time you'd have to leave the day before (${fmtTime(day.departMs, stopTz(s), day.date)}).` });
+    else if (+lt < 5) out.conflicts.push({ day: day.index, soft: true, text: `Day ${day.index + 1}: you'd need to leave ${s.name} at ${fmtTime(day.departMs, stopTz(s))}.` });
+  });
+  return out;
+}
+
+// ===================== Trips: listeners & routing =====================
+let stopsUnsub = null;
+function syncStopsListener() {
+  const want = S.view === 'trip' ? S.tripId : null;
+  if (want === S.stopsFor) return;
+  if (stopsUnsub) { try { stopsUnsub(); } catch (e) {} stopsUnsub = null; }
+  S.stopsFor = want; S.stops = []; S.stopsLoaded = false;
+  if (!want) return;
+  stopsUnsub = onSnapshot(collection(db, 'trips', want, 'stops'), snap => {
+    if (S.stopsFor !== want) return;
+    S.stops = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    S.stopsLoaded = true;
+    render();
+  }, err => { console.error('stops listener', err); toast('Could not load this trip.'); });
+}
+
+const routeTried = new Set();
+async function ensureRoute() {
+  const trip = curTrip();
+  if (!trip || !S.stopsLoaded || !canEditTrip(trip)) return;
+  const stops = sortedStops();
+  if (stops.length < 2 || stops.some(s => !Number.isFinite(s.lat) || !Number.isFinite(s.lng))) return;
+  const sig = routeSig(stops);
+  if (trip.route && trip.route.sig === sig) return;
+  const key = trip.id + '|' + sig;
+  if (routeTried.has(key) || S.routing) return;
+  routeTried.add(key);
+  S.routing = true; S.routeError = '';
+  render();
+  try {
+    const j = await callWorker({ action: 'route', points: stops.map(s => ({ lat: s.lat, lng: s.lng })) });
+    await updateDoc(doc(db, 'trips', trip.id), { route: { sig, legs: j.legs, computedAt: serverTimestamp() }, updatedAt: serverTimestamp() });
+  } catch (err) {
+    console.error('route', err);
+    S.routeError = err.message || 'Could not work out the route.';
+  }
+  S.routing = false;
+  render();
+}
+
+window.retryRoute = function () {
+  const trip = curTrip();
+  if (!trip) return;
+  routeTried.delete(trip.id + '|' + routeSig(sortedStops()));
+  S.routeError = '';
+  ensureRoute();
+};
+
+// ===================== Trips: views =====================
+window.openTrip = function (id) {
+  S.view = 'trip'; S.tripId = id; S.routeError = '';
+  try { localStorage.setItem('wt_view', 'trips'); } catch (e) {}
+  render(); window.scrollTo(0, 0);
+};
+
+window.setTripTab = function (tab) {
+  S.tripTab = tab;
+  const lay = document.getElementById('trip-layout');
+  if (lay) { lay.dataset.tab = tab; document.querySelectorAll('.trip-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab)); }
+  if (tab === 'map') setTimeout(() => { mapDrawnSig = ''; syncMap(); }, 30);
+};
+
+function tripsView() {
+  if (!S.tripsLoaded) return '<div class="spinner" style="margin-top:20vh"></div>';
+  const first = S.profile?.name ? ', ' + esc(S.profile.name.split(' ')[0]) : '';
+  const head = `
+  <div class="page-head">
+    <div class="grow"><h1>Trips</h1><p class="muted" style="margin:0">Welcome${first}!</p></div>
+    <button class="btn primary sm" onclick="openNewTrip()">+ New trip</button>
+  </div>`;
+  if (!S.trips.length) {
+    const hasVehicle = S.vehicles.length > 0;
+    return head + `
+    <div class="card empty">
+      <div class="big-icon">${ICONS.route('#3D8F41', 36)}</div>
+      <h2>Plan your first road trip</h2>
+      <p class="muted">Pick where you're starting, where you're going and which vehicle you're taking. WellTripped works out the route and your arrival times.</p>
+      ${hasVehicle ? '<button class="btn primary" onclick="openNewTrip()">Plan a trip</button>' : '<button class="btn primary" onclick="openVehicle()">Add a vehicle first</button>'}
+    </div>`;
+  }
+  const sorted = [...S.trips].sort((a, b) => String(a.startDate || '').localeCompare(String(b.startDate || '')));
+  const cards = sorted.map(t => {
+    const legs = t.route && Array.isArray(t.route.legs) ? t.route.legs : [];
+    const mi = legs.reduce((s, l) => s + (l.distanceMi || 0), 0);
+    const v = t.vehicleSnapshot || {};
+    const meta = [t.startDate ? fmtDayDate(t.startDate) : '', v.nickname || [v.make, v.model].filter(Boolean).join(' '), mi ? `${fmt(mi)} mi` : ''].filter(Boolean).join(' · ');
+    return `
+    <button class="card item-card" onclick="openTrip('${t.id}')">
+      <span class="item-icon">${ICONS.route('#3D8F41', 24)}</span>
+      <span class="body"><div class="name">${esc(t.name || 'Trip')}</div><div class="meta">${esc(meta)}</div></span>
+      <span class="chev">›</span>
+    </button>`;
+  }).join('');
+  return head + `<div class="grid">${cards}</div>`;
+}
+
+function tripView() {
+  const trip = curTrip();
+  if (!trip) return '<div class="spinner" style="margin-top:20vh"></div>';
+  if (!S.stopsLoaded) return '<div class="spinner" style="margin-top:20vh"></div>';
+  const stops = sortedStops();
+  const sch = computeSchedule(trip, stops);
+  const v = trip.vehicleSnapshot || {};
+  const vName = v.nickname || [v.year, v.make, v.model].filter(Boolean).join(' ') || 'No vehicle';
+  const summary = [vName, trip.startDate ? fmtDayDate(trip.startDate) : '', sch.legs ? `${fmt(sch.totalMi)} mi` : '', sch.legs ? `${fmtDur(sch.totalDriveMin)} driving` : ''].filter(Boolean).join(' · ');
+  const editable = canEditTrip(trip);
+
+  let status = '';
+  if (S.routing) status = `<div class="notice" style="margin:0 0 12px;display:flex;gap:10px;align-items:center"><span class="spinner" style="width:18px;height:18px;margin:0;border-width:2px"></span> Working out the route…</div>`;
+  else if (S.routeError) status = `<div class="error" style="display:flex;gap:10px;align-items:center"><span style="flex:1">${esc(S.routeError)}</span>${editable ? '<button class="btn ghost sm" onclick="retryRoute()">Try again</button>' : ''}</div>`;
+  const conflicts = sch.conflicts.map(c => `<div class="${c.soft ? 'notice' : 'error'}" style="margin:0 0 12px">${esc(c.text)}</div>`).join('');
+
+  return `
+  <button class="back" onclick="go('trips')">‹ Trips</button>
+  <div class="page-head">
+    <div class="grow"><h1>${esc(trip.name || 'Trip')}</h1><p class="muted small" style="margin:0">${esc(summary)}</p></div>
+    ${editable ? `<button class="btn ghost sm" onclick="openTripSettings()">Edit</button>` : ''}
+  </div>
+  ${status}${conflicts}
+  <div class="seg trip-tabs">
+    <button type="button" data-tab="timeline" class="${S.tripTab !== 'map' ? 'active' : ''}" onclick="setTripTab('timeline')">Timeline</button>
+    <button type="button" data-tab="map" class="${S.tripTab === 'map' ? 'active' : ''}" onclick="setTripTab('map')">Map</button>
+  </div>
+  <div class="trip-layout" id="trip-layout" data-tab="${S.tripTab === 'map' ? 'map' : 'timeline'}">
+    <div class="tl-col">${timelineHtml(trip, stops, sch, editable)}</div>
+    <div class="map-col"><div id="map-slot" class="map-slot"></div></div>
+  </div>`;
+}
+
+function stopIconHtml(s, n) {
+  const t = STOP_TYPES[s.type] || STOP_TYPES.planned;
+  return `<span class="tl-dot" style="background:${t.soft};color:${t.color}">${n !== undefined ? `<b>${n}</b>` : placeIcon(t.icon, t.color, 18)}</span>`;
+}
+
+function timelineHtml(trip, stops, sch, editable) {
+  const legs = sch.legs;
+  const numOf = {};
+  stops.forEach((s, i) => { numOf[s.id] = i + 1; });
+  return sch.days.map(day => {
+    const a = day.anchor;
+    const anchorStop = stops[day.anchorIdx];
+    const anchorText = a.kind === 'arriveBy'
+      ? `Arrive at ${esc(anchorStop ? anchorStop.name : 'the last stop')} by ${fmtHm(a.time)}`
+      : `Leave at ${fmtHm(a.time)}`;
+    const dayStats = legs ? `${fmt(day.mi)} mi · ${fmtDur(day.driveMin)} driving` : '';
+    let html = `
+    <div class="day-head">
+      <div class="grow"><div class="day-title">Day ${day.index + 1} <span class="muted">· ${esc(fmtDayDate(day.date))}</span></div>
+      <div class="muted small">${dayStats}</div></div>
+      <button type="button" class="anchor-chip" ${editable ? `onclick="openAnchor(${day.index})"` : 'disabled'}>${ICONS.clock('currentColor', 15)} ${anchorText}</button>
+    </div>
+    <div class="tl">`;
+    for (let i = day.startIdx; i <= day.endIdx; i++) {
+      const s = stops[i];
+      const tm = sch.times[s.id] || {};
+      const tz = stopTz(s);
+      const isDayStart = i === day.startIdx;
+      const isDayEnd = i === day.endIdx;
+      let timeLine = '';
+      if (legs) {
+        if (isDayStart) timeLine = `Leave ${fmtTime(tm.depart, tz, day.date)}`;
+        else if (isDayEnd) timeLine = s.type === 'overnight' ? `Check in ${fmtTime(tm.arrive, tz, day.date)}` : `Arrive ${fmtTime(tm.arrive, tz, day.date)}`;
+        else timeLine = `Arrive ${fmtTime(tm.arrive, tz, day.date)} · ${fmtDur(allowMin(s)) || 'no time set'} · Leave ${fmtTime(tm.depart, tz, day.date)}`;
+        const atMs = tm.arrive || tm.depart;
+        if (atMs && tzAbbr(tz, atMs) !== tzAbbr(LOCAL_TZ, atMs)) timeLine += ` <span class="tz">${esc(tzAbbr(tz, atMs))}</span>`;
+      }
+      const label = isDayStart && day.index > 0 ? `Leave ${esc(s.name)}` : esc(s.name);
+      const badge = s.type === 'overnight' && !isDayStart ? `<span class="badge" style="background:var(--blue-soft);color:var(--blue)">${Math.max(1, Math.round(num(s.nights) || 1))} night${(num(s.nights) || 1) > 1 ? 's' : ''}${s.hotelCharging ? ' · charging' : ''}</span>` : '';
+      html += `
+      <div class="tl-stop ${isDayStart && day.index > 0 ? 'compact' : ''}" id="stop-${s.id}">
+        ${stopIconHtml(s, numOf[s.id])}
+        <button type="button" class="tl-body" ${editable ? `onclick="openStop('${s.id}')"` : ''}>
+          <div class="tl-name">${label} ${badge}</div>
+          ${!(isDayStart && day.index > 0) && s.address ? `<div class="tl-addr">${esc(s.address)}</div>` : ''}
+          ${timeLine ? `<div class="tl-time">${timeLine}</div>` : ''}
+          ${s.notes && !(isDayStart && day.index > 0) ? `<div class="tl-addr">${esc(s.notes)}</div>` : ''}
+        </button>
+      </div>`;
+      if (i < day.endIdx) {
+        const l = legs ? legs[i] : null;
+        html += `
+      <div class="tl-leg">
+        <span class="tl-leg-line"></span>
+        <span class="tl-leg-info">${l ? `${fmt(l.distanceMi)} mi · ${fmtDur(l.driveMin)}` : (S.routing ? 'Routing…' : '')}</span>
+        ${editable ? `<button type="button" class="add-stop" onclick="openAddStop('${s.id}')">+ Add stop</button>` : ''}
+      </div>`;
+      }
+    }
+    return html + '</div>';
+  }).join('');
+}
+
+// ===================== Trips: place picker (used in sheets) =====================
+function pickerSavedChips() {
+  if (!S.places.length) return '';
+  return `<div class="chips" style="margin-bottom:10px">${S.places.map(p => `<button type="button" class="chip" onclick="pkSaved('${p.id}')">${placeIcon(p.icon, '#7C3AED', 14)} ${esc(p.name)}</button>`).join('')}</div>`;
+}
+
+function pickerHtml() {
+  const sh = S.sheet;
+  return `
+  <div class="picker">
+    ${pickerSavedChips()}
+    <form class="two-col" style="grid-template-columns:1fr auto" onsubmit="pkSearch(event)">
+      <input id="pk-q" type="search" placeholder="Search an address or place" autocomplete="off">
+      <button class="btn ghost" type="submit">Search</button>
+    </form>
+    <div id="pk-results" class="results">${pkResultsHtml()}</div>
+  </div>`;
+}
+
+function pkResultsHtml() {
+  const sh = S.sheet;
+  if (!sh) return '';
+  if (sh.pkSearching) return '<div class="spinner inline"></div>';
+  if (!sh.pkResults) return '';
+  if (!sh.pkResults.length) return '<p class="muted small">No matches. Try adding a city or ZIP code.</p>';
+  return sh.pkResults.map((r, i) => `<button type="button" class="result" onclick="pkPick(${i})"><div class="rn">${esc(r.name)}</div><div class="ra">${esc(r.address)}</div></button>`).join('');
+}
+
+function pickedRowHtml(key, label) {
+  const sh = S.sheet;
+  const p = sh.picks && sh.picks[key];
+  const open = sh.pickFor === key;
+  return `
+  <div class="pick-row ${open ? 'open' : ''}">
+    <div class="pick-label">${esc(label)}</div>
+    <button type="button" class="pick-val" onclick="pkOpen('${key}')">
+      ${p ? `<span class="body"><b>${esc(p.name)}</b><span class="muted small">${esc(p.address || '')}</span></span><span class="link small">Change</span>` : `<span class="body muted">Choose a place</span><span class="chev">›</span>`}
+    </button>
+    ${open ? pickerHtml() : ''}
+  </div>`;
+}
+
+function refreshPicker() {
+  const sh = S.sheet;
+  if (!sh) return;
+  const holder = document.getElementById('pick-holder');
+  if (holder && sh.pickRows) holder.innerHTML = sh.pickRows.map(([k, l]) => pickedRowHtml(k, l)).join('');
+  const q = document.getElementById('pk-q');
+  if (q && sh.pkQuery) q.value = sh.pkQuery;
+}
+
+window.pkOpen = function (key) {
+  const sh = S.sheet; if (!sh) return;
+  sh.pickFor = sh.pickFor === key ? null : key;
+  sh.pkResults = null; sh.pkQuery = '';
+  refreshPicker();
+  const q = document.getElementById('pk-q'); if (q) q.focus();
+};
+
+window.pkSaved = function (id) {
+  const p = placeById(id); const sh = S.sheet;
+  if (!p || !sh || !sh.pickFor) return;
+  sh.picks[sh.pickFor] = { name: p.name, address: p.address, lat: p.lat, lng: p.lng, placeId: p.placeId || null };
+  pkAfterPick();
+};
+
+window.pkSearch = async function (e) {
+  e.preventDefault();
+  const sh = S.sheet; if (!sh) return;
+  const q = document.getElementById('pk-q').value.trim();
+  if (q.length < 2) { toast('Type an address or place name.'); return; }
+  sh.pkQuery = q; sh.pkSearching = true; sh.pkResults = null;
+  const r1 = document.getElementById('pk-results'); if (r1) r1.innerHTML = pkResultsHtml();
+  try {
+    const home = S.places.find(p => p.icon === 'home');
+    const payload = { action: 'placeSearch', query: q };
+    if (home) { payload.lat = home.lat; payload.lng = home.lng; }
+    const j = await callWorker(payload);
+    if (S.sheet !== sh) return;
+    sh.pkResults = j.results || [];
+  } catch (err) {
+    console.error(err);
+    if (S.sheet !== sh) return;
+    toast(err.message || 'Search failed.');
+  }
+  sh.pkSearching = false;
+  const r2 = document.getElementById('pk-results'); if (r2) r2.innerHTML = pkResultsHtml();
+};
+
+window.pkPick = function (i) {
+  const sh = S.sheet;
+  if (!sh || !sh.pkResults || !sh.pkResults[i] || !sh.pickFor) return;
+  sh.picks[sh.pickFor] = { ...sh.pkResults[i] };
+  pkAfterPick();
+};
+
+function pkAfterPick() {
+  const sh = S.sheet;
+  const key = sh.pickFor;
+  sh.pickFor = null; sh.pkResults = null; sh.pkQuery = '';
+  if (sh.onPick) sh.onPick(key);
+  refreshPicker();
+}
+
+// ===================== Trips: new trip =====================
+function vehicleOptions(selectedId) {
+  return S.vehicles.map(v => `<option value="${v.id}" ${v.id === selectedId ? 'selected' : ''}>${esc(vehicleTitle(v))}</option>`).join('');
+}
+
+function snapshotOf(v) {
+  if (!v) return null;
+  const { id, createdAt, updatedAt, specSource, ...rest } = v;
+  return { ...rest, vehicleId: id };
+}
+
+window.openNewTrip = function () {
+  if (!S.vehicles.length) { toast('Add a vehicle to your Garage first.'); go('garage'); return; }
+  const home = S.places.find(p => p.icon === 'home');
+  openSheet({
+    type: 'newTrip',
+    picks: { start: home ? { name: home.name, address: home.address, lat: home.lat, lng: home.lng, placeId: home.placeId || null } : null, dest: null },
+    pickRows: [['start', 'Starting from'], ['dest', 'Going to']],
+    pickFor: home ? 'dest' : 'start',
+    onPick: key => {
+      const n = document.getElementById('nt-name');
+      const d = S.sheet.picks.dest;
+      if (key === 'dest' && n && !n.value.trim() && d) n.value = 'Trip to ' + d.name;
+    }
+  });
+};
+
+function newTripSheet() {
+  const sh = S.sheet;
+  const v = S.vehicles[0];
+  return `
+  ${sheetHead('New trip')}
+  <div id="pick-holder">${sh.pickRows.map(([k, l]) => pickedRowHtml(k, l)).join('')}</div>
+  <div class="field" style="margin-top:14px"><label for="nt-name">Trip name</label><input id="nt-name" type="text" maxlength="60" placeholder="e.g. Disney 2027"></div>
+  <div class="field"><label for="nt-vehicle">Vehicle</label><select id="nt-vehicle" onchange="ntVehicleChanged()">${vehicleOptions(v && v.id)}</select></div>
+  <div class="two-col">
+    <div class="field"><label for="nt-date">Leaving on</label><input id="nt-date" type="date" value="${todayStr()}" style="width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-input);font:inherit"></div>
+    <div class="field"><label for="nt-time">Leaving at</label><input id="nt-time" type="time" value="08:00" style="width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-input);font:inherit"></div>
+  </div>
+  <div class="field"><label for="nt-pct" id="nt-pct-label">${v && v.fuelType === 'gas' ? 'Fuel when you leave' : 'Battery when you leave'}</label><div class="unit-wrap"><input id="nt-pct" type="number" inputmode="decimal" min="1" max="100" step="any" value="100"><span class="unit">%</span></div></div>
+  <p class="muted small">You can add stops, overnight hotels and arrival times once the trip is created.</p>
+  <div class="sheet-foot"><button type="button" class="btn primary" onclick="createTrip(this)">Create trip</button></div>`;
+}
+
+window.ntVehicleChanged = function () {
+  const v = vehicleById(document.getElementById('nt-vehicle').value);
+  const l = document.getElementById('nt-pct-label');
+  if (l) l.textContent = v && v.fuelType === 'gas' ? 'Fuel when you leave' : 'Battery when you leave';
+};
+
+window.createTrip = async function (btn) {
+  const sh = S.sheet;
+  const start = sh.picks.start, dest = sh.picks.dest;
+  if (!start) { toast('Choose where you\'re starting from.'); return; }
+  if (!dest) { toast('Choose where you\'re going.'); return; }
+  const v = vehicleById(document.getElementById('nt-vehicle').value);
+  if (!v) { toast('Pick a vehicle.'); return; }
+  const date = document.getElementById('nt-date').value || todayStr();
+  const time = document.getElementById('nt-time').value || '08:00';
+  const pct = num(document.getElementById('nt-pct').value);
+  const name = document.getElementById('nt-name').value.trim() || ('Trip to ' + dest.name);
+  setBusy(btn, true, 'Creating…');
+  try {
+    const zones = await lookupZones([start, dest]);
+    const uid = S.user.uid;
+    const tripRef = doc(collection(db, 'trips'));
+    const batch = writeBatch(db);
+    batch.set(tripRef, {
+      name, ownerUid: uid, memberUids: [uid], roles: { [uid]: 'owner' },
+      members: { [uid]: { name: myName(), email: myEmail(), joinedAt: serverTimestamp() } },
+      vehicleId: v.id, vehicleSnapshot: snapshotOf(v),
+      startPct: pct === null ? 100 : Math.min(100, Math.max(1, pct)),
+      startDate: date, dayAnchors: { 0: { kind: 'departAt', time } },
+      status: 'planning', createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+    });
+    const stopData = (p, type, order, tz) => ({ type, order, name: p.name, address: p.address || '', lat: p.lat, lng: p.lng, placeId: p.placeId || null, tz, createdAt: serverTimestamp() });
+    batch.set(doc(collection(db, 'trips', tripRef.id, 'stops')), stopData(start, 'start', 0, zones[0]));
+    batch.set(doc(collection(db, 'trips', tripRef.id, 'stops')), stopData(dest, 'destination', 1000, zones[1]));
+    await batch.commit();
+    closeSheet();
+    openTrip(tripRef.id);
+  } catch (err) {
+    console.error(err);
+    toast('Could not create the trip.');
+    setBusy(btn, false);
+  }
+};
+
+// ===================== Trips: add / edit stop =====================
+window.openAddStop = function (afterId) {
+  openSheet({
+    type: 'stop', id: null, afterId,
+    stopType: 'planned', allowance: 30, nights: 1, hotelCharging: false, notes: '',
+    picks: { place: null }, pickRows: [['place', 'Place']], pickFor: 'place',
+    onPick: () => { const n = document.getElementById('st-name'); const p = S.sheet.picks.place; if (n && p && !n.dataset.touched) n.value = p.name; }
+  });
+};
+
+window.openStop = function (id) {
+  const s = S.stops.find(x => x.id === id);
+  if (!s) return;
+  openSheet({
+    type: 'stop', id, stopType: s.type,
+    allowance: num(s.allowanceMin) ?? 30, nights: num(s.nights) || 1, hotelCharging: !!s.hotelCharging, notes: s.notes || '',
+    picks: { place: { name: s.name, address: s.address, lat: s.lat, lng: s.lng, placeId: s.placeId || null } },
+    pickRows: [['place', 'Place']], pickFor: null, name: s.name,
+    onPick: () => { const n = document.getElementById('st-name'); const p = S.sheet.picks.place; if (n && p && !n.dataset.touched) n.value = p.name; }
+  });
+};
+
+function stopSheet() {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const s = sh.id ? S.stops.find(x => x.id === sh.id) : null;
+  const fixed = s && (s.type === 'start' || s.type === 'destination');
+  const isEv = trip && trip.vehicleSnapshot && trip.vehicleSnapshot.fuelType === 'ev';
+  const stops = sortedStops();
+  const idx = s ? stops.findIndex(x => x.id === s.id) : -1;
+  const canUp = s && !fixed && idx > 1;
+  const canDown = s && !fixed && idx < stops.length - 2;
+  const presets = [15, 30, 45, 60, 90, 120];
+  return `
+  ${sheetHead(s ? (fixed ? STOP_TYPES[s.type].label : 'Edit stop') : 'Add a stop')}
+  ${fixed ? '' : `
+  <div class="field">
+    <div class="seg">
+      <label><input type="radio" name="st-type" value="planned" ${sh.stopType !== 'overnight' ? 'checked' : ''} onchange="stSetType('planned')"><span>${ICONS.pin('currentColor', 16)} Stop</span></label>
+      <label><input type="radio" name="st-type" value="overnight" ${sh.stopType === 'overnight' ? 'checked' : ''} onchange="stSetType('overnight')"><span>${ICONS.hotel('currentColor', 16)} Overnight</span></label>
+    </div>
+  </div>`}
+  <div id="pick-holder">${sh.pickRows.map(([k, l]) => pickedRowHtml(k, l)).join('')}</div>
+  <div class="field" style="margin-top:14px"><label for="st-name">Name</label><input id="st-name" type="text" maxlength="60" value="${esc(sh.name || (sh.picks.place ? sh.picks.place.name : ''))}" oninput="this.dataset.touched=1"></div>
+  <div id="st-planned" style="${sh.stopType === 'planned' ? '' : 'display:none'}">
+    <label>Time here</label>
+    <div class="chips" style="margin-bottom:8px">${presets.map(m => `<button type="button" class="chip ${num(sh.allowance) === m ? 'on' : ''}" onclick="stAllow(${m})">${fmtDur(m)}</button>`).join('')}</div>
+    <div class="field"><div class="unit-wrap"><input id="st-allow" type="number" inputmode="decimal" min="0" step="any" value="${esc(sh.allowance)}" oninput="stAllowTyped(this.value)"><span class="unit">min</span></div></div>
+  </div>
+  <div id="st-overnight" style="${sh.stopType === 'overnight' ? '' : 'display:none'}">
+    <div class="field"><label for="st-nights">Nights</label><input id="st-nights" type="number" inputmode="numeric" min="1" max="30" step="1" value="${esc(sh.nights)}"></div>
+    ${isEv ? `<div class="switch-row"><div class="txt"><b>Hotel has EV charging</b><span class="muted small">You'll leave the next morning fully charged</span></div><label class="switch"><input id="st-hcharge" type="checkbox" ${sh.hotelCharging ? 'checked' : ''}><span></span></label></div>` : ''}
+    <p class="muted small">The next day's leave time is set from the day header in the timeline.</p>
+  </div>
+  <div class="field"><label for="st-notes">Notes <span class="hint">optional</span></label><input id="st-notes" type="text" maxlength="140" value="${esc(sh.notes)}" placeholder="e.g. Reservation at 7"></div>
+  ${canUp || canDown ? `<div class="btn-row" style="margin-bottom:6px">
+    <button type="button" class="btn ghost sm" ${canUp ? '' : 'disabled'} onclick="moveStop('${s.id}',-1)">↑ Move earlier</button>
+    <button type="button" class="btn ghost sm" ${canDown ? '' : 'disabled'} onclick="moveStop('${s.id}',1)">↓ Move later</button>
+  </div>` : ''}
+  <div class="sheet-foot">
+    ${s && !fixed ? `<button type="button" class="btn danger-ghost" onclick="deleteStop('${s.id}')">Remove</button>` : ''}
+    <button type="button" class="btn primary" onclick="saveStop(this)">${s ? 'Save' : 'Add stop'}</button>
+  </div>`;
+}
+
+window.stSetType = function (t) {
+  const sh = S.sheet; if (!sh) return;
+  sh.stopType = t;
+  const a = document.getElementById('st-planned'), b = document.getElementById('st-overnight');
+  if (a) a.style.display = t === 'planned' ? '' : 'none';
+  if (b) b.style.display = t === 'overnight' ? '' : 'none';
+};
+window.stAllow = function (m) {
+  const sh = S.sheet; if (!sh) return;
+  sh.allowance = m;
+  const i = document.getElementById('st-allow'); if (i) i.value = m;
+  document.querySelectorAll('#st-planned .chip').forEach(c => c.classList.toggle('on', c.textContent === fmtDur(m)));
+};
+window.stAllowTyped = function (v) {
+  const sh = S.sheet; if (!sh) return;
+  sh.allowance = num(v);
+  document.querySelectorAll('#st-planned .chip').forEach(c => c.classList.toggle('on', sh.allowance !== null && c.textContent === fmtDur(sh.allowance)));
+};
+
+window.saveStop = async function (btn) {
+  const sh = S.sheet;
+  const trip = curTrip();
+  if (!trip) return;
+  const p = sh.picks.place;
+  if (!p || !Number.isFinite(p.lat)) { toast('Choose a place for this stop.'); return; }
+  const name = (document.getElementById('st-name').value || '').trim() || p.name;
+  const existing = sh.id ? S.stops.find(x => x.id === sh.id) : null;
+  const fixed = existing && (existing.type === 'start' || existing.type === 'destination');
+  const type = fixed ? existing.type : (sh.stopType === 'overnight' ? 'overnight' : 'planned');
+  const data = {
+    type, name, address: p.address || '', lat: p.lat, lng: p.lng, placeId: p.placeId || null,
+    notes: (document.getElementById('st-notes').value || '').trim(),
+    updatedAt: serverTimestamp()
+  };
+  if (type === 'planned') { const a = num(document.getElementById('st-allow').value); data.allowanceMin = a === null ? 0 : Math.max(0, a); }
+  if (type === 'overnight') {
+    const n = num(document.getElementById('st-nights').value);
+    data.nights = Math.max(1, Math.min(30, Math.round(n || 1)));
+    const hc = document.getElementById('st-hcharge');
+    data.hotelCharging = !!(hc && hc.checked);
+  }
+  setBusy(btn, true, 'Saving…');
+  try {
+    const moved = !existing || existing.lat !== p.lat || existing.lng !== p.lng;
+    if (moved) data.tz = (await lookupZones([p]))[0];
+    let ref;
+    if (existing) {
+      ref = doc(db, 'trips', trip.id, 'stops', existing.id);
+    } else {
+      const stops = sortedStops();
+      const i = stops.findIndex(x => x.id === sh.afterId);
+      const a = stops[i], b = stops[i + 1];
+      if (!a || !b) throw new Error('Could not place the stop.');
+      data.order = ((a.order || 0) + (b.order || 0)) / 2;
+      data.createdAt = serverTimestamp();
+      ref = doc(collection(db, 'trips', trip.id, 'stops'));
+    }
+    await setDoc(ref, data, { merge: true });
+    closeSheet();
+    toast(existing ? 'Stop saved' : 'Stop added');
+  } catch (err) {
+    console.error(err);
+    toast('Could not save the stop.');
+    setBusy(btn, false);
+  }
+};
+
+window.moveStop = async function (id, dir) {
+  const trip = curTrip();
+  const stops = sortedStops();
+  const i = stops.findIndex(s => s.id === id);
+  const j = i + dir;
+  if (i < 1 || j < 1 || j > stops.length - 2) return;
+  const a = stops[i], b = stops[j];
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'trips', trip.id, 'stops', a.id), { order: b.order });
+    batch.update(doc(db, 'trips', trip.id, 'stops', b.id), { order: a.order });
+    await batch.commit();
+    S.sheet && renderSheet();
+  } catch (err) { console.error(err); toast('Could not move the stop.'); }
+};
+
+window.deleteStop = function (id) {
+  const trip = curTrip();
+  const s = S.stops.find(x => x.id === id);
+  if (!trip || !s) return;
+  const back = { ...S.sheet };
+  askConfirm({
+    title: 'Remove stop?',
+    message: `<b>${esc(s.name)}</b> will be removed from this trip.`,
+    confirmLabel: 'Remove', danger: true, back,
+    action: async () => { await deleteDoc(doc(db, 'trips', trip.id, 'stops', id)); toast('Stop removed'); }
+  });
+};
+
+// ===================== Trips: day anchor =====================
+window.openAnchor = function (dayIndex) {
+  const trip = curTrip();
+  const sch = computeSchedule(trip, sortedStops());
+  const day = sch.days[dayIndex];
+  if (!day) return;
+  openSheet({ type: 'anchor', dayIndex, kind: day.anchor.kind, time: day.anchor.time || '08:00', stopId: day.anchor.stopId || null });
+};
+
+function anchorSheet() {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const stops = sortedStops();
+  const sch = computeSchedule(trip, stops);
+  const day = sch.days[sh.dayIndex];
+  if (!day) return '';
+  const startStop = stops[day.startIdx];
+  const targets = stops.slice(day.startIdx + 1, day.endIdx + 1);
+  const sel = sh.stopId && targets.some(t => t.id === sh.stopId) ? sh.stopId : targets[targets.length - 1].id;
+  return `
+  ${sheetHead(`Day ${day.index + 1} timing`)}
+  <p class="muted small">Set when you leave, or when you need to be somewhere. WellTripped works out the rest.</p>
+  <div class="field">
+    <div class="seg">
+      <label><input type="radio" name="an-kind" value="departAt" ${sh.kind !== 'arriveBy' ? 'checked' : ''} onchange="anKind('departAt')"><span>Leave at</span></label>
+      <label><input type="radio" name="an-kind" value="arriveBy" ${sh.kind === 'arriveBy' ? 'checked' : ''} onchange="anKind('arriveBy')"><span>Arrive by</span></label>
+    </div>
+  </div>
+  <div id="an-depart" style="${sh.kind === 'arriveBy' ? 'display:none' : ''}"><p class="small" style="margin-top:0">Leave <b>${esc(startStop.name)}</b> at:</p></div>
+  <div id="an-arrive" style="${sh.kind === 'arriveBy' ? '' : 'display:none'}">
+    <div class="field"><label for="an-stop">Arrive at</label><select id="an-stop">${targets.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
+  </div>
+  <div class="field"><label for="an-time">Time</label><input id="an-time" type="time" value="${esc(sh.time)}" style="width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-input);font:inherit"></div>
+  ${day.index === 0 ? `<div class="field"><label for="an-date">Date</label><input id="an-date" type="date" value="${esc(trip.startDate || todayStr())}" style="width:100%;padding:11px 12px;border:1px solid var(--border);border-radius:var(--r-input);font:inherit"></div>` : `<p class="muted small">This day's date comes from the number of nights at ${esc(startStop.name)}.</p>`}
+  <div class="sheet-foot"><button type="button" class="btn primary" onclick="saveAnchor(this)">Save</button></div>`;
+}
+
+window.anKind = function (k) {
+  const sh = S.sheet; if (!sh) return;
+  sh.kind = k;
+  document.getElementById('an-depart').style.display = k === 'arriveBy' ? 'none' : '';
+  document.getElementById('an-arrive').style.display = k === 'arriveBy' ? '' : 'none';
+};
+
+window.saveAnchor = async function (btn) {
+  const sh = S.sheet;
+  const trip = curTrip();
+  const time = document.getElementById('an-time').value;
+  if (!/^\d{2}:\d{2}$/.test(time)) { toast('Pick a time.'); return; }
+  const anchor = sh.kind === 'arriveBy' ? { kind: 'arriveBy', time, stopId: document.getElementById('an-stop').value } : { kind: 'departAt', time };
+  const upd = { [`dayAnchors.${sh.dayIndex}`]: anchor, updatedAt: serverTimestamp() };
+  const dateEl = document.getElementById('an-date');
+  if (dateEl && dateEl.value) upd.startDate = dateEl.value;
+  setBusy(btn, true, 'Saving…');
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), upd);
+    closeSheet();
+  } catch (err) { console.error(err); toast('Could not save.'); setBusy(btn, false); }
+};
+
+// ===================== Trips: edit trip =====================
+window.openTripSettings = function () { openSheet({ type: 'tripSettings' }); };
+
+function tripSettingsSheet() {
+  const trip = curTrip();
+  if (!trip) return '';
+  const v = trip.vehicleSnapshot || {};
+  const live = vehicleById(trip.vehicleId);
+  const isOwner = trip.ownerUid === S.user.uid;
+  return `
+  ${sheetHead('Edit trip')}
+  <div class="field"><label for="ts-name">Trip name</label><input id="ts-name" type="text" maxlength="60" value="${esc(trip.name)}"></div>
+  <div class="field"><label for="ts-vehicle">Vehicle</label><select id="ts-vehicle">${vehicleOptions(trip.vehicleId)}</select>
+    <p class="muted small" style="margin:6px 0 0">The trip keeps its own copy of the vehicle's details${live ? '. Saving refreshes it from your Garage.' : '. This vehicle is no longer in your Garage.'}</p></div>
+  <div class="field"><label for="ts-pct">${v.fuelType === 'gas' ? 'Fuel when you leave' : 'Battery when you leave'}</label><div class="unit-wrap"><input id="ts-pct" type="number" inputmode="decimal" min="1" max="100" step="any" value="${esc(trip.startPct ?? 100)}"><span class="unit">%</span></div></div>
+  <p class="muted small">Change the date and leave time from the Day 1 header in the timeline.</p>
+  <div class="sheet-foot">
+    ${isOwner ? `<button type="button" class="btn danger-ghost" onclick="deleteTrip()">Delete trip</button>` : ''}
+    <button type="button" class="btn primary" onclick="saveTripSettings(this)">Save</button>
+  </div>`;
+}
+
+window.saveTripSettings = async function (btn) {
+  const trip = curTrip();
+  const name = document.getElementById('ts-name').value.trim() || trip.name;
+  const vid = document.getElementById('ts-vehicle').value;
+  const v = vehicleById(vid);
+  const pct = num(document.getElementById('ts-pct').value);
+  const upd = { name, startPct: pct === null ? 100 : Math.min(100, Math.max(1, pct)), updatedAt: serverTimestamp() };
+  if (v) { upd.vehicleId = v.id; upd.vehicleSnapshot = snapshotOf(v); }
+  setBusy(btn, true, 'Saving…');
+  try { await updateDoc(doc(db, 'trips', trip.id), upd); closeSheet(); toast('Trip saved'); }
+  catch (err) { console.error(err); toast('Could not save the trip.'); setBusy(btn, false); }
+};
+
+window.deleteTrip = function () {
+  const trip = curTrip();
+  if (!trip) return;
+  askConfirm({
+    title: 'Delete trip?',
+    message: `<b>${esc(trip.name)}</b> and all of its stops will be deleted. This can't be undone.`,
+    confirmLabel: 'Delete trip', danger: true, back: { type: 'tripSettings' },
+    action: async () => {
+      const batch = writeBatch(db);
+      S.stops.forEach(s => batch.delete(doc(db, 'trips', trip.id, 'stops', s.id)));
+      batch.delete(doc(db, 'trips', trip.id));
+      await batch.commit();
+      S.tripId = null; S.view = 'trips';
+      render();
+      toast('Trip deleted');
+    }
+  });
+};
+
+// ===================== Trips: map =====================
+let mapObj = null, mapEl = null, mapLayers = [], mapDrawnSig = '', mapsLoading = null;
+
+function loadMaps() {
+  if (window.google && window.google.maps && window.google.maps.importLibrary) return Promise.resolve();
+  if (mapsLoading) return mapsLoading;
+  mapsLoading = new Promise((resolve, reject) => {
+    window.__wtMapsReady = () => resolve();
+    const s = document.createElement('script');
+    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(MAPS_BROWSER_KEY)}&v=weekly&loading=async&callback=__wtMapsReady`;
+    s.async = true;
+    s.onerror = () => { mapsLoading = null; reject(new Error('Google Maps failed to load.')); };
+    document.head.appendChild(s);
+  });
+  return mapsLoading;
+}
+
+async function syncMap() {
+  const slot = document.getElementById('map-slot');
+  if (!slot) return;
+  if (!MAPS_BROWSER_KEY || MAPS_BROWSER_KEY.startsWith('PASTE')) {
+    slot.innerHTML = '<div class="map-empty">Add your Google Maps browser key to <code>MAPS_BROWSER_KEY</code> to see the map.</div>';
+    return;
+  }
+  if (!mapEl) { mapEl = document.createElement('div'); mapEl.className = 'map-canvas'; }
+  if (mapEl.parentElement !== slot) { slot.innerHTML = ''; slot.appendChild(mapEl); }
+  try { await loadMaps(); } catch (e) { slot.innerHTML = `<div class="map-empty">${esc(e.message)}</div>`; return; }
+  const { Map, Polyline } = await google.maps.importLibrary('maps');
+  const { AdvancedMarkerElement, PinElement } = await google.maps.importLibrary('marker');
+  const { encoding } = await google.maps.importLibrary('geometry');
+  const { LatLngBounds } = await google.maps.importLibrary('core');
+  if (!mapObj) {
+    mapObj = new Map(mapEl, { mapId: MAP_ID, center: { lat: 39.5, lng: -84 }, zoom: 5, disableDefaultUI: true, zoomControl: true, fullscreenControl: false, gestureHandling: 'greedy', clickableIcons: false });
+  }
+  const trip = curTrip();
+  const stops = sortedStops();
+  const legs = trip && trip.route && trip.route.sig === routeSig(stops) ? trip.route.legs : null;
+  const sig = (trip ? trip.id : '') + '#' + routeSig(stops) + '#' + (legs ? 'r' : '') + '#' + stops.map(s => s.type + s.name).join(',');
+  if (sig === mapDrawnSig) return;
+  mapDrawnSig = sig;
+  mapLayers.forEach(l => { try { if (l.setMap) l.setMap(null); else l.map = null; } catch (e) {} });
+  mapLayers = [];
+  const bounds = new LatLngBounds();
+  if (legs) legs.forEach(l => {
+    if (!l.polyline) return;
+    const path = encoding.decodePath(l.polyline);
+    path.forEach(p => bounds.extend(p));
+    mapLayers.push(new Polyline({ map: mapObj, path, strokeColor: '#4CAF50', strokeOpacity: 0.95, strokeWeight: 5 }));
+  });
+  stops.forEach((s, i) => {
+    if (!Number.isFinite(s.lat)) return;
+    const t = STOP_TYPES[s.type] || STOP_TYPES.planned;
+    const pin = new PinElement({ background: t.color, borderColor: '#fff', glyphColor: '#fff', glyph: String(i + 1), scale: s.type === 'start' || s.type === 'destination' ? 1.15 : 1 });
+    const m = new AdvancedMarkerElement({ map: mapObj, position: { lat: s.lat, lng: s.lng }, content: pin.element, title: s.name });
+    m.addListener('click', () => { setTripTab('timeline'); setTimeout(() => { const el = document.getElementById('stop-' + s.id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } }, 60); });
+    mapLayers.push(m);
+    bounds.extend({ lat: s.lat, lng: s.lng });
+  });
+  if (!bounds.isEmpty()) mapObj.fitBounds(bounds, 40);
+}
+
 </script>
 </body>
 </html>
