@@ -190,6 +190,8 @@
   .trip-layout[data-tab="map"] .map-col { display: block; }
   .map-slot { height: calc(100vh - 260px); min-height: 360px; border-radius: var(--r-card); overflow: hidden; border: 1px solid var(--border); background: #E9E5DC; }
   .map-canvas { width: 100%; height: 100%; }
+  .map-pin { width: 26px; height: 26px; border-radius: 50%; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); display: grid; place-items: center; font-family: 'Nunito', Arial, sans-serif; font-weight: 900; font-size: 13px; cursor: pointer; transform: translateY(50%); }
+  .map-pin.big { width: 30px; height: 30px; font-size: 14px; }
   .map-empty { padding: 24px; color: var(--muted); font-size: 14px; text-align: center; }
   .day-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 10px; }
   .day-head:first-child { margin-top: 0; }
@@ -2516,7 +2518,8 @@ async function syncMap() {
   if (mapEl.parentElement !== slot) { slot.innerHTML = ''; slot.appendChild(mapEl); }
   try { await loadMaps(); } catch (e) { slot.innerHTML = `<div class="map-empty">${esc(e.message)}</div>`; return; }
   const { Map, Polyline } = await google.maps.importLibrary('maps');
-  const { AdvancedMarkerElement, PinElement } = await google.maps.importLibrary('marker');
+  let AdvancedMarkerElement = null;
+  try { ({ AdvancedMarkerElement } = await google.maps.importLibrary('marker')); } catch (e) { console.warn('marker library', e); }
   const { encoding } = await google.maps.importLibrary('geometry');
   const { LatLngBounds } = await google.maps.importLibrary('core');
   if (!mapObj) {
@@ -2537,14 +2540,50 @@ async function syncMap() {
     path.forEach(p => bounds.extend(p));
     mapLayers.push(new Polyline({ map: mapObj, path, strokeColor: '#4CAF50', strokeOpacity: 0.95, strokeWeight: 5 }));
   });
+  // Advanced Markers need a working Map ID; fall back to classic markers if they're not available
+  let advancedOk = !!AdvancedMarkerElement;
+  try {
+    const caps = mapObj.getMapCapabilities ? mapObj.getMapCapabilities() : null;
+    if (caps && caps.isAdvancedMarkersAvailable === false) advancedOk = false;
+  } catch (e) {}
+  const jumpTo = s => {
+    setTripTab('timeline');
+    setTimeout(() => {
+      const el = document.getElementById('stop-' + s.id);
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); }
+    }, 60);
+  };
   stops.forEach((s, i) => {
     if (!Number.isFinite(s.lat)) return;
     const t = STOP_TYPES[s.type] || STOP_TYPES.planned;
-    const pin = new PinElement({ background: t.color, borderColor: '#fff', glyphColor: '#fff', glyph: String(i + 1), scale: s.type === 'start' || s.type === 'destination' ? 1.15 : 1 });
-    const m = new AdvancedMarkerElement({ map: mapObj, position: { lat: s.lat, lng: s.lng }, content: pin.element, title: s.name });
-    m.addListener('click', () => { setTripTab('timeline'); setTimeout(() => { const el = document.getElementById('stop-' + s.id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); } }, 60); });
-    mapLayers.push(m);
-    bounds.extend({ lat: s.lat, lng: s.lng });
+    const big = s.type === 'start' || s.type === 'destination';
+    const position = { lat: s.lat, lng: s.lng };
+    bounds.extend(position);
+    let made = null;
+    if (advancedOk) {
+      try {
+        const el = document.createElement('div');
+        el.className = 'map-pin';
+        el.style.background = t.color;
+        if (big) el.classList.add('big');
+        el.textContent = String(i + 1);
+        el.title = s.name;
+        made = new AdvancedMarkerElement({ map: mapObj, position, content: el, title: s.name, zIndex: big ? 20 : 10, gmpClickable: true });
+        if (made.addEventListener) made.addEventListener('gmp-click', () => jumpTo(s));
+        else made.addListener('click', () => jumpTo(s));
+      } catch (e) { console.warn('advanced marker failed, using classic', e); made = null; advancedOk = false; }
+    }
+    if (!made) {
+      try {
+        made = new google.maps.Marker({
+          map: mapObj, position, title: s.name, zIndex: big ? 20 : 10,
+          label: { text: String(i + 1), color: '#ffffff', fontWeight: '800', fontSize: '13px' },
+          icon: { path: google.maps.SymbolPath.CIRCLE, scale: big ? 14 : 12, fillColor: t.color, fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 2 }
+        });
+        made.addListener('click', () => jumpTo(s));
+      } catch (e) { console.error('marker failed', e); made = null; }
+    }
+    if (made) mapLayers.push(made);
   });
   if (!bounds.isEmpty()) mapObj.fitBounds(bounds, 40);
 }
